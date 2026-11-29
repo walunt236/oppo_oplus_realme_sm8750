@@ -46,7 +46,7 @@ if [[ "$KSU_TYPE" == "sukisu" || "$KSU_TYPE" == "resukisu" ]]; then
   if [[ "$KSU_COMMITS" == "0" ]]; then
     warn "ReSukiSU 提交数获取失败，版本号降级为基线"
   fi
-  KSU_VERSION=$(expr "$KSU_COMMITS" + 30700 2>/dev/null || echo 0)
+  KSU_VERSION=$((KSU_COMMITS + 30700))
   if [[ "$KSU_VERSION" == "0" ]]; then
     warn "ReSukiSU 版本号计算失败，版本号降级为 0"
   fi
@@ -62,12 +62,12 @@ elif [[ "$KSU_TYPE" == "ksunext" ]]; then
   if [[ "$KSU_COMMITS" == "0" ]]; then
     warn "KernelSU-Next 提交数获取失败，版本号降级为基线"
   fi
-  KSU_VERSION=$(expr "$KSU_COMMITS" + 30000)
+  KSU_VERSION=$((KSU_COMMITS + 30000))
   echo "KSUVER=$KSU_VERSION" >> "$GITHUB_ENV"
   echo "ksuver=$KSU_VERSION" >> "$GITHUB_OUTPUT"
   sed -i "s/KSU_VERSION_FALLBACK := 1/KSU_VERSION_FALLBACK := $KSU_VERSION/g" kernel/Kbuild
   grep -q "KSU_VERSION_FALLBACK := $KSU_VERSION" kernel/Kbuild || warn "KSU_VERSION_FALLBACK 锚点未命中（上游 Kbuild 已变动）"
-  KSU_GIT_TAG=$(curl -sL --retry 3 --retry-delay 5 --retry-all-errors "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/tags" 2>/dev/null | grep -o '"name": *"[^"]*"' | head -n 1 | sed 's/"name": "//;s/"//' || true)
+  KSU_GIT_TAG=$(curl -sL --retry 3 --retry-delay 5 --retry-all-errors ${GH_TOKEN:+-H "Authorization: token $GH_TOKEN"} "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/tags" 2>/dev/null | grep -o '"name": *"[^"]*"' | head -n 1 | sed 's/"name": "//;s/"//' || true)
   if [[ -n "$KSU_GIT_TAG" ]]; then
     sed -i "s/KSU_VERSION_TAG_FALLBACK := v0.0.1/KSU_VERSION_TAG_FALLBACK := $KSU_GIT_TAG/g" kernel/Kbuild
     grep -q "KSU_VERSION_TAG_FALLBACK := $KSU_GIT_TAG" kernel/Kbuild || warn "KSU_VERSION_TAG_FALLBACK 锚点未命中（上游 Kbuild 已变动）"
@@ -95,7 +95,7 @@ elif [[ "$KSU_TYPE" == "ksu" ]]; then
   KSU_REL_TAG=""
   KSU_TAG_DATE=""
   if [ "$KSU_CHANNEL" = "release" ]; then
-    REL_JSON=$(curl -sL --retry 3 --retry-delay 5 --retry-all-errors --max-time 20 \
+    REL_JSON=$(curl -sL --retry 3 --retry-delay 5 --retry-all-errors --max-time 20 ${GH_TOKEN:+-H "Authorization: token $GH_TOKEN"} \
       "https://api.github.com/repos/tiann/KernelSU/releases/latest" 2>/dev/null || true)
     KSU_REL_TAG=$(printf '%s' "$REL_JSON" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
     KSU_TAG_DATE=$(printf '%s' "$REL_JSON" | sed -n 's/.*"published_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
@@ -114,7 +114,7 @@ elif [[ "$KSU_TYPE" == "ksu" ]]; then
   if [[ "$KSU_COMMITS" == "0" ]]; then
     warn "KernelSU 提交数获取失败，版本号降级为基线"
   fi
-  KSU_VERSION=$(expr "$KSU_COMMITS" + 30000)
+  KSU_VERSION=$((KSU_COMMITS + 30000))
   echo "KSUVER=$KSU_VERSION" >> "$GITHUB_ENV"
   echo "ksuver=$KSU_VERSION" >> "$GITHUB_OUTPUT"
   sed -i "s/DKSU_VERSION=16/DKSU_VERSION=${KSU_VERSION}/" kernel/Kbuild

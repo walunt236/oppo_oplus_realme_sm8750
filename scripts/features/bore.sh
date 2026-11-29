@@ -1,30 +1,34 @@
 #!/usr/bin/env bash
 # BORE 调度器：Hipuu 适配版（KABI 保留槽 1 存指针 + kzalloc bore_ctx）
-set -u
+set -euo pipefail
+
+WS="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+export GITHUB_WORKSPACE="$WS"
+source "$WS/scripts/common.sh"
+
 if [[ "${BORE_ENABLE:-false}" != "true" ]]; then
-  echo "[BORE] 未启用，跳过"
+  info "[BORE] 未启用，跳过"
   exit 0
 fi
-WS="${GITHUB_WORKSPACE:-$(pwd)}"
+
 COMMON="$WS/kernel_workspace/common"
 PATCH_DIR="$WS/other_patch/bore"
-[[ -f "$PATCH_DIR/bore-7.0.0.patch" ]] || { echo "[BORE] 缺少补丁"; exit 1; }
-cd "$COMMON" || exit 1
-echo "[BORE] 应用 7.0.0 补丁 + 7.0.1r2 审计修复..."
+[[ -f "$PATCH_DIR/bore-7.0.0.patch" ]] || die "[BORE] 缺少补丁: $PATCH_DIR/bore-7.0.0.patch"
+cd "$COMMON" || die "[BORE] 无法进入内核目录: $COMMON"
+
+info "[BORE] 应用 7.0.0 补丁 + 7.0.1r2 审计修复..."
 patch -p1 -N -F 3 < "$PATCH_DIR/bore-7.0.0.patch" > /tmp/bore.log 2>&1 || true
 if grep -q "FAILED" /tmp/bore.log; then
-  echo "[BORE] 有 hunk 失败："
-  grep -E "FAILED|Hunk" /tmp/bore.log | head -5
+  warn "[BORE] 有 hunk 失败（非致命，继续构建）：$(grep -E 'FAILED|Hunk' /tmp/bore.log | head -5 | tr '\n' ' ')"
 fi
 # 完全体：sched_bore=1，开机即接管（用户确认此默认可开机）
 if [ -f kernel/sched/bore.c ] && grep -q "sched_bore.*= 0;" kernel/sched/bore.c; then
   sed -i "s/^\(u8 \+__read_mostly \+sched_bore \+=\) 0;/\1 1;/" kernel/sched/bore.c
-  echo "[BORE] sched_bore 默认值改为 1（完全体）"
+  info "[BORE] sched_bore 默认值改为 1（完全体）"
 fi
 
 # 修复：补丁漏加 include 的文件（core.c / debug.c）
-python3 - << 'PYEOF'
-import sys
+python3 - << 'PYEOF' | tee -a "$LOG_FILE"
 files = ["kernel/sched/core.c", "kernel/sched/debug.c"]
 syms = ("effective_prio_bore", "bore_score", "sched_init_bore")
 anchors = ['#include "sched.h"', '#include "sched/debug.h"', '#include <linux/sched.h>']
@@ -41,31 +45,31 @@ for p in files:
         if a in s:
             s = s.replace(a, "#include <linux/sched/bore.h>\n" + a, 1)
             open(p, "w", encoding="utf-8").write(s)
-            print("[BORE] %s 已补 include" % p)
+            print("[INFO] [BORE] %s 已补 include" % p)
             break
     else:
-        print("[BORE] %s 未找到 include 锚点" % p)
+        print("[WARN] [BORE] %s 未找到 include 锚点" % p)
 PYEOF
 # BORE 7.0.1r2 审计修复（XiaoZuo1120 issue #84 / PR #83）
 # 1) 子进程计数改用 RCU 链表迭代，避免直接读 head->next 的竞态
 # 2) fork 时清除继承的 sleep credit
 # 3) 唤醒 credit 先换算成虚拟时间，再从 deadline 扣除
 # 4) reciprocal LUT[0] 显式置 0，避免未初始化索引
-python3 - << 'PYEOF'
+python3 - << 'PYEOF' | tee -a "$LOG_FILE"
 import re
 
 def patch_file(path, fn):
     try:
         s = open(path, encoding="utf-8").read()
     except FileNotFoundError:
-        print("[BORE][WARN] 缺少 %s，跳过 7.0.1 修复" % path)
+        print("[WARN] [BORE] 缺少 %s，跳过 7.0.1 修复" % path)
         return
     s2 = fn(s)
     if s2 != s:
         open(path, "w", encoding="utf-8").write(s2)
-        print("[BORE] 7.0.1 修复已应用到 %s" % path)
+        print("[INFO] [BORE] 7.0.1 修复已应用到 %s" % path)
     else:
-        print("[BORE][WARN] %s 未匹配到 7.0.1 修复点" % path)
+        print("[WARN] [BORE] %s 未匹配到 7.0.1 修复点" % path)
 
 new_count = '''static inline u32 count_children_upto2(struct task_struct *p)
 {
@@ -105,4 +109,4 @@ patch_file("kernel/sched/bore.c", fix_bore_c)
 patch_file("kernel/sched/fair.c", fix_fair_c)
 patch_file("include/linux/sched/bore.h", fix_version)
 PYEOF
-echo "[BORE] 完成"
+info "[BORE] 完成"

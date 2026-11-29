@@ -43,7 +43,7 @@ GitHub（调度/日志/artifact）
 | 9 | 编译内核 | `build_kernel.sh` | defconfig → 校验 → `make Image` → IKCFG 校验 | 是 |
 | 10 | 上传诊断配置 | — | `diagnosis=true` 时导出 `.config` | 否 |
 | 11 | 汇总日志 | 内联 | 打印 `build_summary.log` | 否（`always()`） |
-| 12 | 打包发布 | `package.sh` | KPM 修补 → AnyKernel3 → zip → 存档 | 是 |
+| 12 | 打包发布 | `package.sh` | AnyKernel3 → zip → 存档 | 是 |
 | 13 | 上传安装包 | — | zip + 日志上传 artifact（7 天） | 否 |
 | 14 | 上传 ccache 日志 | — | 仅 `ccache_debug=true` | 否 |
 
