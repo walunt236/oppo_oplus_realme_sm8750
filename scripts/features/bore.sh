@@ -27,9 +27,9 @@ if [ -f kernel/sched/bore.c ] && grep -q "sched_bore.*= 0;" kernel/sched/bore.c;
   info "[BORE] sched_bore 默认值改为 1（完全体）"
 fi
 
-# 修复：补丁漏加 include 的文件（core.c / debug.c）
+# 修复：补丁漏加 include 的文件（core.c；注：6.6 中 debug.c 由 build_utility.c 内嵌编译，自身无 #include）
 python3 - << 'PYEOF' | tee -a "$LOG_FILE"
-files = ["kernel/sched/core.c", "kernel/sched/debug.c"]
+files = ["kernel/sched/core.c"]
 syms = ("effective_prio_bore", "bore_score", "sched_init_bore")
 anchors = ['#include "sched.h"', '#include "sched/debug.h"', '#include <linux/sched.h>']
 for p in files:
