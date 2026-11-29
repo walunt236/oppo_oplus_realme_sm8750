@@ -25,29 +25,15 @@ jobs:
       contents: read
 
     steps:
-      - name: 检出当前仓库
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          
-      - name: 安装GitHub CLI
-        run: |
-          sudo apt-mark hold firefox
-          sudo apt-mark hold libc-bin
-          sudo apt purge man-db
-          sudo apt update
-          sudo apt install -y jq
-          gh --version
-
       - name: 按保留数量清理工作流
         if: ${{ github.event.inputs.clean_mode == 'amount' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP_INPUT: ${{ github.event.inputs.clean_to_keep }}
         run: |
-          repo_full_name=$GITHUB_REPOSITORY
-          keep_input="${{ github.event.inputs.clean_to_keep }}"
-          if ! [[ "$keep_input" =~ ^[0-9]+$ ]]; then
-            echo "::error::clean_to_keep 必须为非负整数，收到: $keep_input"
+          repo_full_name="$GITHUB_REPOSITORY"
+          if ! [[ "$KEEP_INPUT" =~ ^[0-9]+$ ]]; then
+            echo "::error::clean_to_keep 必须为非负整数，收到: $KEEP_INPUT"
             exit 1
           fi
           # 获取所有工作流（--paginate 自动翻页，避免历史 run 超过 100 条时清理不到）
@@ -55,34 +41,38 @@ jobs:
             jq -s --arg current_run "$GITHUB_RUN_ID" '[.[].workflow_runs[] | select(.id != ($current_run | tonumber))]')
           # 计算实际需要保留的工作流数量
           total_workflows=$(echo "$all_workflows" | jq length)
-          keep_count=$(( keep_input < total_workflows ? keep_input : total_workflows ))
+          keep_count=$(( KEEP_INPUT < total_workflows ? KEEP_INPUT : total_workflows ))
           # 获取要保留的最新工作流ID
-          keep_ids=$(echo "$all_workflows" | 
-            jq -r 'sort_by(.created_at) | reverse | .[0:'$keep_count'] | .[].id')
+          keep_ids=$(echo "$all_workflows" |
+            jq -r 'sort_by(.created_at) | reverse | .[0:'"$keep_count"'] | .[].id')
           echo "保留最近 $keep_count 个工作流 (ID: $keep_ids)"
           # 删除不在保留列表中的工作流
-          echo "$all_workflows" | jq -r '.[] | select(.status != "in_progress" and .status != "queued") | .id' | while read id; do
+          echo "$all_workflows" | jq -r '.[] | select(.status != "in_progress" and .status != "queued") | .id' | while read -r id; do
             if ! grep -qw "$id" <<< "$keep_ids"; then
               echo "删除工作流 $id"
               gh api -X DELETE "repos/$repo_full_name/actions/runs/$id" --silent
             fi
           done
 
-
       - name: 按保留天数清理工作流
-        if: ${{ github.event.inputs.clean_mode == 'date'}}
+        if: ${{ github.event.inputs.clean_mode == 'date' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP_INPUT: ${{ github.event.inputs.clean_to_keep }}
         run: |
-          repo_full_name=$GITHUB_REPOSITORY
-          cutoff_date=$(date -d "${{ github.event.inputs.clean_to_keep }} days ago" -u +"%Y-%m-%dT%H:%M:%SZ")
+          repo_full_name="$GITHUB_REPOSITORY"
+          if ! [[ "$KEEP_INPUT" =~ ^[0-9]+$ ]]; then
+            echo "::error::clean_to_keep 必须为非负整数，收到: $KEEP_INPUT"
+            exit 1
+          fi
+          cutoff_date=$(date -d "$KEEP_INPUT days ago" -u +"%Y-%m-%dT%H:%M:%SZ")
           echo "删除 $cutoff_date 之前的所有工作流..."
-          
+
           # 获取需要删除的工作流ID（--paginate 自动翻页）
-          to_delete_ids=$(gh api --paginate -X GET "repos/$repo_full_name/actions/runs?created=<$cutoff_date&per_page=100" | 
-            jq -r --arg current_run "$GITHUB_RUN_ID" '[.[].workflow_runs[] | 
+          to_delete_ids=$(gh api --paginate -X GET "repos/$repo_full_name/actions/runs?created=<$cutoff_date&per_page=100" |
+            jq -r --arg current_run "$GITHUB_RUN_ID" '[.[].workflow_runs[] |
             select(.id != ($current_run | tonumber) and .status != "in_progress" and .status != "queued") | .id] | .[]')
-          
+
           for id in $to_delete_ids; do
             echo "删除工作流 $id (创建于 $cutoff_date 之前)"
             gh api -X DELETE "repos/$repo_full_name/actions/runs/$id" --silent

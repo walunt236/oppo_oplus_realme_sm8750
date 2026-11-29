@@ -134,7 +134,7 @@ on:
 
 # 同一工作流的构建串行排队，避免两次派发争用同一台 self-hosted 编译机
 concurrency:
-  group: ${{ github.workflow }}
+  group: self-hosted-kbuild
   cancel-in-progress: false
 
 jobs:
@@ -142,9 +142,7 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 180
     permissions:
-      # 构建不向仓库回写任何内容（同步源码走公开 HTTPS 读），
-      # actions: write 只用于 gh cache delete 与 artifact 上传
-      actions: write
+      # 构建不向仓库回写任何内容（同步源码走公开 HTTPS 读）
       contents: read
     env:
       LOG_FILE: ${{ github.workspace }}/build_summary.log
@@ -171,7 +169,6 @@ jobs:
       AFDO_MODE: ${{ inputs.afdo_mode }}
       AFDO_ENABLE: ${{ inputs.afdo_mode != 'off' }}
       AFDO_GENERATE: ${{ inputs.afdo_mode == 'generate' }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: 同步仓库代码
         run: |
@@ -179,11 +176,19 @@ jobs:
           git init -q 2>/dev/null || true
           git remote remove origin 2>/dev/null || true
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          fetched=0
           for i in 1 2 3; do
-            git -c http.version=HTTP/1.1 fetch origin "$GITHUB_REF_NAME" --depth=1 2>/dev/null && break
+            if git -c http.version=HTTP/1.1 fetch origin "$GITHUB_REF_NAME" --depth=1 2>/dev/null; then
+              fetched=1
+              break
+            fi
             echo "[WARN] 仓库拉取第 $i 次失败，5 秒后重试"
             sleep 5
           done
+          if [ "$fetched" -ne 1 ]; then
+            echo "::error::仓库拉取连续 3 次失败，中止构建"
+            exit 1
+          fi
           git reset --hard FETCH_HEAD
           git clean -fdq -e kernel_workspace
 
@@ -193,6 +198,8 @@ jobs:
           bash scripts/lint.sh
       - name: 环境初始化
         id: init_env
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash "$GITHUB_WORKSPACE/scripts/init_env.sh"
 
       - name: ccache 配置
@@ -201,13 +208,13 @@ jobs:
       - name: 清除旧 ccache 缓存
         if: inputs.ccache_update
         run: |
-          if gh cache delete "${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}" -R "${{ github.repository }}"; then
-            echo "[INFO] 旧 ccache 缓存删除成功"
-          else
-            echo "[INFO] 旧 ccache 缓存清理跳过"
-          fi
+          ccache -C
+          ccache -z
+          echo "[INFO] 本地 ccache 缓存已清空"
 
       - name: 应用补丁
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash "$GITHUB_WORKSPACE/scripts/apply_patches.sh"
 
       - name: 注入配置
@@ -307,6 +314,8 @@ jobs:
       - name: 打包发布
         if: ${{ !inputs.diagnosis }}
         id: create_zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash "$GITHUB_WORKSPACE/scripts/package.sh"
 
       # 产物原本只存在 VM 磁盘上（保留 5 个历史包），VM 磁盘损坏即全部丢失；

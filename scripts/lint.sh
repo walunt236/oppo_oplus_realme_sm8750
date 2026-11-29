@@ -28,7 +28,7 @@ if ! python3 - << 'PYEOF'
 import pathlib, re, sys
 
 bad = 0
-for pattern in ('.github/workflows/*.yml', 'scripts/*.sh scripts/features/*.sh'):
+for pattern in ('.github/workflows/*.yml', 'scripts/*.sh', 'scripts/features/*.sh'):
     for f in sorted(pathlib.Path('.').glob(pattern)):
         lines = f.read_text(encoding='utf-8', errors='replace').splitlines()
         text = "\n".join(lines)
