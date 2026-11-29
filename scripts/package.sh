@@ -3,58 +3,8 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 cd "$GITHUB_WORKSPACE"
 
-# KPM 修补
-if [[ "$KPM_ENABLE" == 'builtin' ]] && ( [[ "$KSU_TYPE" == "sukisu" ]] || [[ "$KSU_TYPE" == "resukisu" ]] ); then
-  info "应用 KPM 并修补内核..."
-  cd kernel_workspace/common/out/arch/arm64/boot
-  curl -fSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 10 --max-time 60 -o patch_linux "https://github.com/SukiSU-Ultra/SukiSU_KernelPatch_patch/releases/latest/download/patch_linux" || {
-    error "KPM patch_linux 下载失败"
-    exit 1
-  }
-  chmod +x patch_linux
-  ./patch_linux
-  rm -f Image
-  mv oImage Image
-fi
-if [[ "$KPM_ENABLE" == 'kpn' ]]; then
-  info "应用 KP-N 并修补内核..."
-  cd kernel_workspace/common/out/arch/arm64/boot
-  KPN_OK=0
-  # 首选：cctv18 的定期构建（release 比上游新，2026-06 vs 2026-01）
-  if curl -fSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 10 --max-time 60 \
-       -o kpn.zip "https://github.com/cctv18/KPatch-Next/releases/latest/download/kpn.zip" 2>/dev/null; then
-    rm -rf kpn-ext && mkdir -p kpn-ext
-    unzip -q -o kpn.zip -d kpn-ext 2>/dev/null || true
-    KPN_T=$(find kpn-ext -type f -name "kptools*" -print -quit)
-    KPN_I=$(find kpn-ext -type f -name "kpimg*" -print -quit)
-    if [ -n "$KPN_T" ] && [ -n "$KPN_I" ]; then
-      cp -f "$KPN_T" kptools-linux && cp -f "$KPN_I" kpimg-linux && KPN_OK=1
-      info "KP-N 工具取自 cctv18 定期构建"
-    fi
-  fi
-  # 回退：上游 KernelSU-Next 的独立产物
-  if [ "$KPN_OK" -eq 0 ]; then
-    warn "cctv18 构建不可用，回退上游 release"
-    curl -fSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 10 --max-time 30 \
-      -o kptools-linux "https://github.com/KernelSU-Next/KPatch-Next/releases/latest/download/kptools-linux" 2>/dev/null || true
-    curl -fSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 10 --max-time 30 \
-      -o kpimg-linux "https://github.com/KernelSU-Next/KPatch-Next/releases/latest/download/kpimg-linux" 2>/dev/null || true
-    if [ -s kptools-linux ] && [ -s kpimg-linux ]; then KPN_OK=1; fi
-  fi
-  if [ "$KPN_OK" -eq 1 ]; then
-    chmod +x ./kptools-linux
-    if ./kptools-linux -p -i ./Image -k ./kpimg-linux -o ./oImage; then
-      rm -f Image && mv oImage Image
-    else
-      warn "KP-N 修补失败，继续打包原始内核"
-    fi
-  else
-    warn "KPN 工具不可用，跳过 KP-N 修补"
-  fi
-fi
-
 # AnyKernel3 打包
-cd kernel_workspace
+cd "$GITHUB_WORKSPACE/kernel_workspace"
 if [ -d AnyKernel3/.git ]; then
   info "AnyKernel3 仓库已存在，增量同步..."
   git -C AnyKernel3 remote set-url origin "$AK3_REPO" 2>/dev/null || true
@@ -128,7 +78,6 @@ Kernel Ver: $FULL_VERSION
 KSU Branch: ${KSU_TYPENAME}
 KSU Ver: ${KSUVER}
 susfs: $SUSFS_ENABLE
-KPM: $KPM_ENABLE
 LZ4: ${LZ4ZSTD_ENABLE:-true}
 LZ4KD: $LZ4KD_ENABLE
 IPset: on

@@ -75,7 +75,7 @@ fetch_gh_file() {
   local repo="$1" path="$2" ref="$3" out="$4"
   curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --max-time 60 -H "Authorization: token ${GH_TOKEN:-}" \
     "https://api.github.com/repos/$repo/contents/$path?ref=$ref" |
-    python3 -c "import sys,json,base64; c=json.load(sys.stdin); open('$out','wb').write(base64.b64decode(c['content']))"
+    python3 -c 'import sys,json,base64; c=json.load(sys.stdin); open(sys.argv[1],"wb").write(base64.b64decode(c["content"]))' "$out"
 }
 
 find_latest() {
@@ -100,7 +100,12 @@ need_disk() {
 apply_patch_file() {
   local src="$1" out="$2" mode="$3" label="$4"
   local log
-  cp "$GITHUB_WORKSPACE/$src" "$out" || { warn "$label 源文件缺失，跳过"; return 0; }
+  if [ ! -f "$GITHUB_WORKSPACE/$src" ]; then
+    [[ "$mode" == "strict" ]] && die "$label 源文件缺失: $src"
+    warn "$label 源文件缺失，跳过"
+    return 0
+  fi
+  cp "$GITHUB_WORKSPACE/$src" "$out"
   log=$(mktemp)
   if ( cd ./common && patch -p1 -F 3 < "$out" > "$log" 2>&1 ); then
     info "$label 应用成功"

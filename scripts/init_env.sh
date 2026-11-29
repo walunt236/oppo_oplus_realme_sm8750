@@ -114,7 +114,6 @@ if [[ -z "${QCOM_BASE_TAG:-}" ]]; then
   warn "无法确定骁龙基线 tag，跳过骁龙上游合并"
   QCOM_MERGE=false
 fi
-UPSTREAM_SUBLEVEL=""
 if [[ "${QCOM_MERGE:-true}" != "true" ]]; then
   info "QCOM_MERGE=false，跳过骁龙上游合并"
 else
@@ -196,7 +195,6 @@ echo "QCOM_SERIES=$QCOM_SERIES" >> "$GITHUB_ENV"
     fi
   fi
 fi
-echo "UPSTREAM_SUBLEVEL=$UPSTREAM_SUBLEVEL" >> "$GITHUB_ENV"
 
 OEM_VERSION=$(sed -n 's/^VERSION\s*=\s*\(.*\)/\1/p' Makefile)
 OEM_PATCHLEVEL=$(sed -n 's/^PATCHLEVEL\s*=\s*\(.*\)/\1/p' Makefile)
@@ -218,14 +216,10 @@ if [[ -n "$KERNEL_SUFFIX_INPUT" ]]; then
   KERNEL_SUFFIX="$KERNEL_SUFFIX_INPUT"
 else
   KERNEL_SUFFIX="${KERNEL_SUFFIX_DEFAULT}"
-  if [[ -n "$UPSTREAM_SUBLEVEL" ]] && [[ "$UPSTREAM_SUBLEVEL" != "0" ]]; then
-    KERNEL_VERSION_FULL="${KERNEL_VERSION_FULL}_${UPSTREAM_SUBLEVEL}"
-    echo "KERNEL_VERSION_FULL=$KERNEL_VERSION_FULL" >> "$GITHUB_ENV"
-  fi
 fi
 
 echo "KERNEL_SUFFIX=$KERNEL_SUFFIX" >> "$GITHUB_ENV"
-KERNEL_NAME_VAL="android16-${KERNEL_VERSION_FULL}-${KERNEL_SUFFIX}"
+KERNEL_NAME_VAL="android${OEM_ANDROID_MAJOR:-16}-${KERNEL_VERSION_FULL}-${KERNEL_SUFFIX}"
 echo "KERNEL_NAME=$KERNEL_NAME_VAL" >> "$GITHUB_ENV"
 echo "sub_version=$OEM_SUBLEVEL" >> "$GITHUB_OUTPUT"
 echo "kernel_name=$KERNEL_NAME_VAL" >> "$GITHUB_OUTPUT"

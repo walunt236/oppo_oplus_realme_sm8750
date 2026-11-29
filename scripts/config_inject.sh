@@ -17,9 +17,6 @@ else
   echo "CONFIG_KSU=n" >> "$DCFG"
 fi
 
-if [[ "$KPM_ENABLE" == 'builtin' ]] && ( [[ "$KSU_TYPE" == "sukisu" ]] || [[ "$KSU_TYPE" == "resukisu" ]] ); then
-  echo "CONFIG_KPM=y" >> "$DCFG"
-fi
 cat "$GITHUB_WORKSPACE/configs/features/tmpfs.config" >> "$DCFG"
 
 if [[ "$LZ4KD_ENABLE" == "true" ]]; then
@@ -126,9 +123,6 @@ cd "$GITHUB_WORKSPACE/kernel_workspace"
 echo "CONFIG_LOCALVERSION_AUTO=y" >> ./common/arch/arm64/configs/gki_defconfig
 
 LOCALVER="-${KERNEL_SUFFIX}"
-if [[ -z "$KERNEL_SUFFIX_INPUT" ]] && [[ -n "$UPSTREAM_SUBLEVEL" ]] && [[ "$UPSTREAM_SUBLEVEL" != "0" ]]; then
-  LOCALVER="${LOCALVER}_${UPSTREAM_SUBLEVEL}"
-fi
 echo "LOCALVER=$LOCALVER" >> "$GITHUB_ENV"
 
 sed -i '/^CONFIG_LOCALVERSION=/d' ./common/arch/arm64/configs/gki_defconfig

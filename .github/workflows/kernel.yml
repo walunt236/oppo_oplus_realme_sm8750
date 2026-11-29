@@ -19,15 +19,6 @@ on:
         required: true
         type: boolean
         default: false
-      kpm_enable:
-        description: '集成kpm'
-        required: true
-        type: choice
-        default: 'false'
-        options:
-          - 'false'
-          - 'builtin'
-          - 'kpn'
       lz4kd_enable:
         description: '集成LZ4KD补丁'
         required: true
@@ -148,7 +139,6 @@ jobs:
       LOG_FILE: ${{ github.workspace }}/build_summary.log
       KSU_TYPE: ${{ inputs.ksu_type }}
       SUSFS_ENABLE: ${{ inputs.susfs_enable }}
-      KPM_ENABLE: ${{ inputs.kpm_enable }}
       LZ4KD_ENABLE: ${{ inputs.lz4kd_enable }}
       DROIDSPACES_ENABLE: ${{ inputs.droidspaces_enable }}
       REKERNEL_ENABLE: ${{ inputs.rekernel_enable }}
