@@ -97,6 +97,17 @@ adb pull /data/local/tmp/memcomp.csv
 未做（有意）：per-memcg 份额（需要 Android cgroup 契约，先验证池上限效果）、
 老化重压缩（默认压缩器已是 zstd，内核 crypto 接口不给级别，收益小风险大）。
 
+## zap_pte_range 私有 CoW 页静默丢失修复（2026-12-01）
+
+真机长时运行偶发原生崩溃（`system_server` `InputDispatcher` `__next_prime overflow`、
+`com.oplus.notificationmanager` `ClassLinker::AddImageSpace` 空指针），`dmesg` 无报错且
+`memcomp` 池未超限。
+
+根因：`mm/memory.c` 的 `zap_pte_range()` 在 `is_memcomp_entry(entry)` 分支漏掉
+`if (!should_zap_cows(details)) continue;`。当 `MAP_PRIVATE` 映射文件（`.art`/`.oat`/`.so`）
+触发 `even_cows=0` 清理时，已被 `memcomp` 压缩的私有 CoW 匿名页被越权清空，
+后续访问静默回退为未初始化原始页或零页。已补齐 `should_zap_cows(details)` 检查。
+
 ## mTHP × UFFDIO_MOVE：已知缺陷与当前处理（2026-11-27）
 
 症状：ART 在 64KB mTHP 的堆上做非对齐 UFFDIO_MOVE 时，偶发 EEXIST / 目的页
