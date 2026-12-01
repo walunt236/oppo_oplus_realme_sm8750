@@ -122,7 +122,12 @@ adb pull /data/local/tmp/memcomp.csv
   因此整段失败、重试时撞上已搬移的目的页得到 -EEXIST。现在 move 路径遇到
   `folio_memcomp_reserved()` 时有界等待（最多 100×~0.1ms）后重试 split，
   避免把短暂的 store 窗口暴露给用户态。
-- 未修（B）：PTE-mapped large folio 的 split/migration 还原依赖 6.12 mm 代码与
+- 已修（C，2026-12-01）：`mm/userfaultfd.c` 的 `move_pages()` 主循环未在每轮开头重置 `err = 0`。
+  64KB large folio 触发任意一次 `-EAGAIN` 后，下一轮 `move_pages_ptes()` 成功搬移该页（`ret > 0`），
+  但 `err` 仍保留 `-EAGAIN`，导致 `continue` 跳过 `dst_addr/src_addr/moved` 推进；再下一轮对着已搬入的
+  `dst_addr` 撞 `-EEXIST` 中断，剩余尾部页未搬移（直接复现 `moved=49152` → 重试 `EEXIST` → 尾部页空/userfault）。
+  已在 `move_pages()` 循环开头补上 `err = 0;`。
+- 遗留观察（B）：PTE-mapped large folio 的 split/migration 还原依赖 6.12 mm 代码与
   6.6 vendor 头/arch 的混合实现，可能把未参与搬移的 PTE 还原错（零页）。
   根治需要统一 mm 代际（6.12/6.18 基线），暂不做。
 
