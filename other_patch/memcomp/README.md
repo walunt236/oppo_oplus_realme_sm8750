@@ -108,6 +108,24 @@ adb pull /data/local/tmp/memcomp.csv
 触发 `even_cows=0` 清理时，已被 `memcomp` 压缩的私有 CoW 匿名页被越权清空，
 后续访问静默回退为未初始化原始页或零页。已补齐 `should_zap_cows(details)` 检查。
 
+## 池上限迟滞（2026-12-03）
+
+`memcomp_pool_guard()` 原来只有 `used >= limit` 一个判定：池子物理占用贴着上限时，
+每秒一次的 guard 会在 100% 附近来回切换，`limit_hits` 持续递增、`dmesg` 反复打印
+`pool limit reached`。补上与空闲闸门同风格的迟滞：
+
+- 新增 `MEMCOMP_POOL_RESUME_PCT`（90）：一旦判定"超限"，要等池子回落到上限的
+  90% 以下才恢复准入，避免边缘抖动。
+- 新增独立状态位 `memcomp_pool_over_bytes`；对外语义不变，`over` 仍是
+  `over_bytes || low_free`。
+- `limit_hits` 与日志改为**上升沿**触发（`over_bytes && !prev_over_bytes`），
+  90%–100% 区间不再重复计数/刷屏。
+- `pool_limit` 写入且 memcomp 未启用时，同时复位 `memcomp_pool_over` 与
+  `memcomp_pool_over_bytes`。
+
+验收：`tar -tzf` 条目结构与之前一致（52 个文件、无目录条目），逐文件解包比对
+只有 `mm/memcomp.c` 有差异。
+
 ## mTHP × UFFDIO_MOVE：已知缺陷与当前处理（2026-11-27）
 
 症状：ART 在 64KB mTHP 的堆上做非对齐 UFFDIO_MOVE 时，偶发 EEXIST / 目的页
