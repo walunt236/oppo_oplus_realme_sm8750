@@ -91,10 +91,22 @@ if [ ! -f "$TARGET_MAIN" ]; then
   exit 1
 fi
 
-sed -i '/setup_arch(&command_line);/a \    strlcat(boot_command_line, " schedstats=disable panic=30 page_alloc.shuffle=0 cryptomgr.notests rcutree.blimit=1024 workqueue.power_efficient=1 skew_tick=0 random.trust_cpu=on kfence.sample_interval=0 loglevel=3 transparent_hugepage=madvise kasan=off init_on_alloc=0", sizeof(boot_command_line));' "$TARGET_MAIN"
+# memcomp 模式下把 THP 初值设为 never：开机早期（service.sh 落地之前约 20s）不让任何
+# 进程拿到大 folio，规避 mTHP × UFFDIO_MOVE 的已知缺陷；非 memcomp 模式维持 madvise，
+# 启动后由用户态 service.sh 按需切换。
+THP_MODE="madvise"
+if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]]; then
+  THP_MODE="never"
+fi
+BOOT_CMDLINE_EXTRA=" schedstats=disable panic=30 page_alloc.shuffle=0 cryptomgr.notests rcutree.blimit=1024 workqueue.power_efficient=1 skew_tick=0 random.trust_cpu=on kfence.sample_interval=0 loglevel=3 transparent_hugepage=${THP_MODE} kasan=off init_on_alloc=0"
+
+# 幂等：已经注入过就跳过，避免重复执行时追加第二行
+if ! grep -q "strlcat.*boot_command_line" "$TARGET_MAIN"; then
+  sed -i "/setup_arch(&command_line);/a \\    strlcat(boot_command_line, \"${BOOT_CMDLINE_EXTRA}\", sizeof(boot_command_line));" "$TARGET_MAIN"
+fi
 
 if grep -q "strlcat.*boot_command_line" "$TARGET_MAIN"; then
-  info "cmdline 注入成功"
+  info "cmdline 注入成功（transparent_hugepage=${THP_MODE}）"
 else
   error "cmdline 注入失败"
   exit 1

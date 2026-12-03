@@ -19,7 +19,16 @@ info "AutoFDO 状态: ENABLE=${AFDO_ENABLE:-false} GENERATE=${AFDO_GENERATE:-fal
 cd "$GITHUB_WORKSPACE/kernel_workspace/common"
 # 指纹必须包含文件内容：git status 只给路径，改同一批文件的内容会被漏掉，
 # 导致增量构建复用旧 .o（实测：zram 调优改动未进内核）
-PATCH_HASH=$( { git status --porcelain 2>/dev/null; git diff 2>/dev/null; printf '%s|%s|%s\n' "${O3_SELECTIVE:-true}" "${AFDO_MODE:-off}" "${MEMCOMP_ENABLE:-false}"; } | md5sum | cut -d' ' -f1 || true )
+# memcomp overlay 解包出的 mm/memcomp.c 是未跟踪文件，git status 只给路径、git diff 不含内容，
+# 只改包内代码时指纹不会变化 -> 会复用旧 .o。这里把 overlay 包的 md5 与构建脚本自身的 md5
+# 一并纳入指纹，保证改补丁/改编译参数都会触发全量。
+PATCH_HASH=$( { \
+  git status --porcelain 2>/dev/null; \
+  git diff 2>/dev/null; \
+  printf '%s|%s|%s\n' "${O3_SELECTIVE:-true}" "${AFDO_MODE:-off}" "${MEMCOMP_ENABLE:-false}"; \
+  if [ -f "$GITHUB_WORKSPACE/other_patch/memcomp/memcomp-overlay.tar.gz" ]; then md5sum "$GITHUB_WORKSPACE/other_patch/memcomp/memcomp-overlay.tar.gz"; fi; \
+  md5sum "$GITHUB_WORKSPACE/scripts/build_kernel.sh"; \
+} | md5sum | cut -d' ' -f1 || true )
 echo "PATCH_HASH=$PATCH_HASH" >> "$GITHUB_ENV"
 STORED=$(cut -d'|' -f1 "$HOME/.cache_patches/build_state" 2>/dev/null || true)
 if [[ "$STORED" == "$PATCH_HASH" ]]; then
@@ -177,7 +186,10 @@ export KBUILD_BUILD_TIMESTAMP
 export KBUILD_BUILD_USER="OnePlus"
 export KBUILD_BUILD_HOST="ubuntu-build"
 
-mkdir -p "$HOME/.thinlto-cache"
+# 按工具链版本隔离 ThinLTO 缓存：换 Clang 时旧 bitcode 缓存不参与复用，避免混用
+THINLTO_CACHE="$HOME/.thinlto-cache/${CLANG_DIR_NAME:?}"
+mkdir -p "$THINLTO_CACHE"
+export THINLTO_CACHE
 cat << 'EOF' > ld-wrapper
 #!/bin/sh
 ORDER=""
@@ -200,14 +212,16 @@ esac
 if [ "$APPLY_ORDER" = 1 ] && [ -n "${HOTFILE:-}" ] && [ -s "${HOTFILE:-}" ]; then
   ORDER="--symbol-ordering-file=$HOTFILE"
 fi
-exec ld.lld --thinlto-cache-dir="$HOME/.thinlto-cache" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="$(nproc --all)" $ORDER "$@"
+exec ld.lld --thinlto-cache-dir="${THINLTO_CACHE:?}" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="$(nproc --all)" $ORDER "$@"
 EOF
 chmod +x ld-wrapper
 
 KCFLAGS_EXTRA="-mcpu=oryon-1 -moutline-atomics -fno-math-errno -fno-strict-aliasing -fno-semantic-interposition"
 KCFLAGS_EXTRA+=" -mllvm -enable-misched=true -mllvm -import-instr-limit=300 -falign-functions=32 -falign-loops=32"
-KCFLAGS_EXTRA+=" -mllvm -enable-gvn-hoist -mllvm -enable-load-pre -mllvm -polly-opt-outer-coincidence=true -mllvm -inline-threshold=300 -mllvm -inlinehint-threshold=500"
-KCFLAGS_EXTRA+=" -mllvm -enable-loopinterchange=true -mllvm -enable-ipra -mllvm -enable-phi-of-ops -mllvm -enable-dse-partial-store-merging"
+# 已移除的激进/实验性 pass（上游曾因 miscompile 关闭，或对内联汇编/中断上下文的寄存器
+# 分配不安全）：-enable-gvn-hoist / -enable-loopinterchange / -enable-ipra /
+# -enable-phi-of-ops / -enable-dse-partial-store-merging。
+KCFLAGS_EXTRA+=" -mllvm -enable-load-pre -mllvm -polly-opt-outer-coincidence=true -mllvm -inline-threshold=300 -mllvm -inlinehint-threshold=500"
 KCFLAGS_EXTRA+=" -mllvm -enable-aarch64-lsr-cost-opt -mllvm -enable-aarch64-or-like-select -mllvm -vectorizer-min-trip-count=2"
 KCFLAGS_EXTRA+=" -mllvm -unroll-threshold=300 -mllvm -enable-loop-distribute"
 # Oryon 特调外挂（对应 LLVM #172422，2025-12-31）：
@@ -216,7 +230,7 @@ KCFLAGS_EXTRA+=" -mllvm -unroll-threshold=300 -mllvm -enable-loop-distribute"
 # 第一个分支、以相同数值 16 绕过该判断，等价于上游把模型值改成 16。
 KCFLAGS_EXTRA+=" -mllvm -partial-unrolling-threshold=16"
 # 编译期实验批（能力检测，不支持则跳过）
-for FLAG in "-mllvm -enable-dfa-jump-thread" "-mllvm -misched-postra=true" "-mllvm -align-all-nofallthru-blocks=5" "-mllvm -enable-constraint-elimination"; do
+for FLAG in "-mllvm -misched-postra=true" "-mllvm -align-all-nofallthru-blocks=5" "-mllvm -enable-constraint-elimination"; do
   if echo 'int f(int x){return x+1;}' | clang -x c - $FLAG -c -o /dev/null >/dev/null 2>&1; then
     KCFLAGS_EXTRA+=" $FLAG"
     info "编译期：启用 $FLAG"
@@ -290,7 +304,7 @@ for flag in "-O3" "-falign-functions=32" "-falign-loops=32" "-moutline-atomics" 
     echo "  ✓ $flag" | tee -a "$LOG_FILE"
   fi
 done
-for m in enable-misched import-instr-limit enable-gvn-hoist enable-load-pre polly-opt-outer-coincidence inline-threshold inlinehint-threshold enable-loopinterchange enable-ipra enable-phi-of-ops enable-dse-partial-store-merging enable-aarch64-lsr-cost-opt enable-aarch64-or-like-select vectorizer-min-trip-count unroll-threshold enable-loop-distribute; do
+for m in enable-misched import-instr-limit enable-load-pre polly-opt-outer-coincidence inline-threshold inlinehint-threshold enable-aarch64-lsr-cost-opt enable-aarch64-or-like-select vectorizer-min-trip-count unroll-threshold enable-loop-distribute; do
   if echo 'int f(int x){return x+1;}' | clang -x c - -fsyntax-only -mllvm -$m=1 2>&1 | grep -qE "error|unknown"; then
     echo "  ✗ -mllvm -$m 不被工具链支持！" | tee -a "$LOG_FILE"
   else
@@ -321,19 +335,15 @@ if [ "$AFDO_PROFILE_VALID" -eq 1 ]; then
     exit 1
   fi
 fi
-if grep -q 'if (min_seq\[!can_swap\] + MIN_NR_GENS < max_seq)' mm/vmscan.c; then
-  sed -i '/if (min_seq\[!can_swap\] + MIN_NR_GENS < max_seq)/,+1d' mm/vmscan.c
-  info "MGLRU aging threshold relaxed"
-else
-  warn "MGLRU aging line already modified, skipped"
-fi
 AFDO_CFLAGS=""
 AFDO_MAKE_ARGS=""
 if [ "$AFDO_PROFILE_VALID" -eq 1 ]; then
   AFDO_CFLAGS="-fprofile-sample-accurate -mllvm -sample-profile-max-propagate-iterations=300"
   AFDO_MAKE_ARGS="CLANG_AUTOFDO_PROFILE=$AFDO_PROFILE"
 fi
-make -j${BUILD_JOBS} LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" LD="$(pwd)/ld-wrapper" HOSTLD=ld.lld O=out KCFLAGS="-O3 -Wno-error $KCFLAGS_EXTRA $AFDO_CFLAGS" $AFDO_MAKE_ARGS Image 2>&1 | tee "$GITHUB_WORKSPACE/ci-kernel-build.log"
+# 全局 -O2（内核默认），lib/ 与 crypto/ 的 -O3+Polly 由 O3_SELECTIVE 通过 subdir-ccflags-y 追加，
+# 后出现的 -O3 覆盖全局 -O2，选择性优化按设计生效。
+make -j${BUILD_JOBS} LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" LD="$(pwd)/ld-wrapper" HOSTLD=ld.lld O=out KCFLAGS="-O2 -Wno-error $KCFLAGS_EXTRA $AFDO_CFLAGS" $AFDO_MAKE_ARGS Image 2>&1 | tee "$GITHUB_WORKSPACE/ci-kernel-build.log"
 assert_ikcfg() {
   grep -q "^${1}=y" <<< "$IKCFG_TEXT" || die "Image 内嵌配置缺少 ${1}，产物配置陈旧，中止"
 }
