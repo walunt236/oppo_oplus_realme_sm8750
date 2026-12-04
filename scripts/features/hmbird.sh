@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HMBIRD 模块：Overwriter / Hmbird Defconfig / 15 个内存与 IO 补丁 / EnablePOLLY / mm 依赖补丁
+# HMBIRD 模块：Overwriter / Hmbird Defconfig / 11 个内存与 IO 补丁 / EnablePOLLY / mm 依赖补丁
 # 来源：scripts/apply_patches.sh 原第 87-152 行（原样搬迁）
 # 开关：无（原块始终执行）
 set -euo pipefail
@@ -59,7 +59,14 @@ patch -p1 -F 3 -f < "$HMBIRD_CFG" || {
 # 大输入路径直接使用 q0–q5 / eor v* / umaxp / fmov (SIMD)，且没有 kernel_neon_begin()
 # 保护，会破坏当前任务的用户态 FPSIMD 寄存器（表现为用户态堆/指针 tag 损坏、随机崩溃
 # 与软重启失败）。Linux 上游 memcmp.S 至今保持 GPR-only，回归 vendor 版本。
-for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch f2fs_reduce_congestion f2fs_enlarge_min_fsync_blocks increase_ext4_default_commit_age int_sqrt reduce_gc_thread_sleep_time increase_sk_mem_packets force_tcp_nodelay minimise_wakeup_time reduce_freeze_timeout silence_irq_cpu_logspam silence_system_logspam; do
+# force_tcp_nodelay 已移除：补丁在 do_tcp_setsockopt() 里无条件执行
+# optname=TCP_NODELAY，劫持所有 IPPROTO_TCP 的 setsockopt —— 其它选项（TCP_MAXSEG/
+# TCP_KEEPIDLE/TCP_USER_TIMEOUT/TCP_CONGESTION 等）被静默忽略，且对全部 socket 强制
+# 关闭 Nagle，属于改变内核网络语义的 hack，弊大于利。
+# f2fs_reduce_congestion / f2fs_enlarge_min_fsync_blocks / reduce_gc_thread_sleep_time
+# 已由 scripts/features/f2fs.sh 的 other_patch/f2fs/f2fs_gc_tuning.patch 统一管理
+# （拥塞 20→6ms、min_fsync_blocks 8→20、urgent sleep 500→50ms），此处不再重复应用。
+for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch increase_ext4_default_commit_age int_sqrt increase_sk_mem_packets minimise_wakeup_time reduce_freeze_timeout silence_irq_cpu_logspam silence_system_logspam; do
   if patch -p1 --forward -f < "$WILD_DIR/common/$p.patch" >/dev/null 2>&1; then
     info "[HMBIRD] 已应用 $p"
   else
