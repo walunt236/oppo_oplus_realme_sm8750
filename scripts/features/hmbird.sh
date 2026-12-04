@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HMBIRD 模块：Overwriter / Hmbird Defconfig / 16 个内存与 IO 补丁 / EnablePOLLY / mm 依赖补丁
+# HMBIRD 模块：Overwriter / Hmbird Defconfig / 15 个内存与 IO 补丁 / EnablePOLLY / mm 依赖补丁
 # 来源：scripts/apply_patches.sh 原第 87-152 行（原样搬迁）
 # 开关：无（原块始终执行）
 set -euo pipefail
@@ -55,7 +55,11 @@ patch -p1 -F 3 -f < "$HMBIRD_CFG" || {
 
 # disable_cache_hot_buddy 已移除：vendor 6.6.143 的 CACHE_HOT_BUDDY 默认就是 true，
 # 该补丁改成 false 后又会 sched.sh 的 sed 改回 true（净效果 = 无操作），故不再应用。
-for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch optimise_memcmp f2fs_reduce_congestion f2fs_enlarge_min_fsync_blocks increase_ext4_default_commit_age int_sqrt reduce_gc_thread_sleep_time increase_sk_mem_packets force_tcp_nodelay minimise_wakeup_time reduce_freeze_timeout silence_irq_cpu_logspam silence_system_logspam; do
+# optimise_memcmp 已移除：该补丁把 ARM optimized-routines 的用户态 memcmp 搬进内核，
+# 大输入路径直接使用 q0–q5 / eor v* / umaxp / fmov (SIMD)，且没有 kernel_neon_begin()
+# 保护，会破坏当前任务的用户态 FPSIMD 寄存器（表现为用户态堆/指针 tag 损坏、随机崩溃
+# 与软重启失败）。Linux 上游 memcmp.S 至今保持 GPR-only，回归 vendor 版本。
+for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch f2fs_reduce_congestion f2fs_enlarge_min_fsync_blocks increase_ext4_default_commit_age int_sqrt reduce_gc_thread_sleep_time increase_sk_mem_packets force_tcp_nodelay minimise_wakeup_time reduce_freeze_timeout silence_irq_cpu_logspam silence_system_logspam; do
   if patch -p1 --forward -f < "$WILD_DIR/common/$p.patch" >/dev/null 2>&1; then
     info "[HMBIRD] 已应用 $p"
   else
