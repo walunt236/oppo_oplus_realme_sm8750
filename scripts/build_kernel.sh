@@ -185,6 +185,21 @@ export KBUILD_BUILD_TIMESTAMP
 export KBUILD_BUILD_USER="OnePlus"
 export KBUILD_BUILD_HOST="ubuntu-build"
 
+# MLGO 链接期寄存器分配探针：ThinLTO 下 RA 运行在 ld.lld 进程内，模型开关必须
+# 传给链接器。用最小 LTO 链接探测当前 lld 是否内置 release 模型；失败则安全降级。
+MLGO_PROBE_DIR=$(mktemp -d)
+printf 'int add(int a, int b) { return a + b; }\n' > "$MLGO_PROBE_DIR/p.c"
+if clang --target=aarch64-linux-gnu -O2 -flto=thin -fuse-ld=lld -nostdlib -shared \
+     -Wl,-mllvm=-regalloc-enable-advisor=release \
+     -o "$MLGO_PROBE_DIR/p.so" "$MLGO_PROBE_DIR/p.c" 2>"$MLGO_PROBE_DIR/err"; then
+  export MLGO_LD_FLAG="-mllvm=-regalloc-enable-advisor=release"
+  info "MLGO 神经网络寄存器分配已启用（ThinLTO 链接期）"
+else
+  export MLGO_LD_FLAG=""
+  warn "当前 ld.lld 不支持 MLGO regalloc 模型，跳过（$(head -n 1 "$MLGO_PROBE_DIR/err" 2>/dev/null)）"
+fi
+rm -rf "$MLGO_PROBE_DIR"
+
 # 按工具链版本隔离 ThinLTO 缓存：换 Clang 时旧 bitcode 缓存不参与复用，避免混用
 THINLTO_CACHE="$HOME/.thinlto-cache/${CLANG_DIR_NAME:?}"
 mkdir -p "$THINLTO_CACHE"
@@ -211,7 +226,7 @@ esac
 if [ "$APPLY_ORDER" = 1 ] && [ -n "${HOTFILE:-}" ] && [ -s "${HOTFILE:-}" ]; then
   ORDER="--symbol-ordering-file=$HOTFILE"
 fi
-exec ld.lld --thinlto-cache-dir="${THINLTO_CACHE:?}" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="$(nproc --all)" $ORDER "$@"
+exec ld.lld --thinlto-cache-dir="${THINLTO_CACHE:?}" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="$(nproc --all)" $ORDER ${MLGO_LD_FLAG:+$MLGO_LD_FLAG} "$@"
 EOF
 chmod +x ld-wrapper
 
