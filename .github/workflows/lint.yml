@@ -38,4 +38,4 @@ jobs:
       - name: actionlint
         run: |
           bash <(curl -sSf https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash) 1.7.12
-          ./actionlint -no-color -shellcheck=
+          ./actionlint -no-color
