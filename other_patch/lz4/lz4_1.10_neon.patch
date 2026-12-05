@@ -697,7 +697,7 @@ diff --git a/lib/lz4/lz4.c b/lib/lz4/lz4.c
 new file mode 100644
 --- /dev/null	(revision b2497e4243461a835c25469028cd355bfc2e993f)
 +++ b/lib/lz4/lz4.c	(revision b2497e4243461a835c25469028cd355bfc2e993f)
-@@ -0,0 +1,3484 @@
+@@ -0,0 +1,3496 @@
 +/*
 +   LZ4 - Fast LZ compression algorithm
 +   Copyright (C) 2011-2023, Yann Collet.
@@ -3692,10 +3692,22 @@ new file mode 100644
 +					dictStart, dictSize);
 +}
 +
++
++#if defined(CONFIG_ARM64) && defined(CONFIG_KERNEL_MODE_NEON)
++ssize_t LZ4_arm64_decompress_safe(const void *source, void *dest,
++				  size_t inputSize, size_t outputSize,
++				  bool dip);
++#endif
++
 +LZ4_FORCE_O2
 +int LZ4_decompress_safe(const char *source, char *dest, int compressedSize,
 +			int maxDecompressedSize)
 +{
++#if defined(CONFIG_ARM64) && defined(CONFIG_KERNEL_MODE_NEON)
++	if (compressedSize > 0 && maxDecompressedSize > 0)
++		return LZ4_arm64_decompress_safe(source, dest, compressedSize,
++						 maxDecompressedSize, false);
++#endif
 +	return LZ4_decompress_generic(source, dest, compressedSize,
 +				      maxDecompressedSize, decode_full_block,
 +				      noDict, (BYTE *)dest, NULL, 0);
