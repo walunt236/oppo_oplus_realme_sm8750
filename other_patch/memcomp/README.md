@@ -126,6 +126,17 @@ adb pull /data/local/tmp/memcomp.csv
 验收：`tar -tzf` 条目结构与之前一致（52 个文件、无目录条目），逐文件解包比对
 只有 `mm/memcomp.c` 有差异。
 
+## staging 快路径放开 lz4-generic（2026-12-05）
+
+超前台直接回收（DIRECT reclaim + 单页 + MUST_SUCCEED）的 staging 快路径原先硬编码只允许
+`zstd-generic`（`memcomp_driver_is_zstd()`）。实测 `crypto/lz4.c` 的
+`__lz4_compress_crypto()` 只调用 `LZ4_compress_default(src, dst, slen, *dlen, ctx->lz4_comp_mem)`：
+工作集在 transform 初始化时预分配，压缩调用内无分配、无阻塞，因此把判定改为
+`memcomp_driver_supports_staging()`，同时允许 `zstd-generic` 与 `lz4-generic`。
+lz4 模式下同样走单页前台直接回收 staging 快路径，其它驱动/上下文行为不变。
+
+验收：tar 仍为 52 条目、顺序不变；逐文件比对仅 `mm/memcomp.c` 有差异。
+
 ## mTHP × UFFDIO_MOVE：已知缺陷与当前处理（2026-11-27）
 
 症状：ART 在 64KB mTHP 的堆上做非对齐 UFFDIO_MOVE 时，偶发 EEXIST / 目的页
