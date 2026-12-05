@@ -367,6 +367,13 @@ if [ "$AFDO_GEN_ONLY" -eq 1 ]; then
   SNAP="$AFDO_DIR/vmlinux-$(date +%Y%m%d-%H%M)"
   cp out/vmlinux "$SNAP"
   ln -sf "$(basename "$SNAP")" "$AFDO_DIR/vmlinux.latest"
+  # 快照轮转：只保留最新 2 份 vmlinux-YYYYMMDD-HHMM，避免长期累积撑爆磁盘
+  # （不匹配 vmlinux.latest 软链，也不匹配 kernel.afdo / kernel.afdo.meta）
+  OLD_SNAPS=$(ls -1t "$AFDO_DIR"/vmlinux-[0-9]* 2>/dev/null | tail -n +3 || true)
+  if [ -n "$OLD_SNAPS" ]; then
+    echo "$OLD_SNAPS" | xargs -r rm -f
+    info "已清理旧 AFDO vmlinux 快照 $(echo "$OLD_SNAPS" | wc -l) 份（保留最新 2 份）"
+  fi
   info "可采样 vmlinux 已保存: $SNAP ($(du -h "$SNAP" | cut -f1))"
   info "vmlinux 指纹: $(md5sum "$SNAP" | cut -c1-16)"
   info "采样并转换后，用 afdo_mode=use 重建"

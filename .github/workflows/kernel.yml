@@ -235,6 +235,9 @@ jobs:
                 exit 1
               fi
               AFDO_HASH=$(md5sum "$PROFILE_SRC" | cut -c1-8)
+              # 清掉历史遗留的临时拷贝（kernel-<hash>.afdo），避免磁盘长期累积；
+              # kernel.afdo 本体与 kernel.afdo.meta 不受影响（不匹配该通配符）
+              find "$AFDO_DIR" -maxdepth 1 -name 'kernel-*.afdo' -delete
               AFDO_LINK="$AFDO_DIR/kernel-$AFDO_HASH.afdo"
               rm -f "$AFDO_LINK"
               cp -f "$PROFILE_SRC" "$AFDO_LINK"   # 拷贝而非软链：构建期间 profile 内容必须不可变
