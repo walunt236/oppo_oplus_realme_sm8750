@@ -288,7 +288,7 @@ fi
 # 保留 AutoFDO 编译期 profile 优化；链接期排序收益很小，不值得冒构建失败风险。
 
 # 编译器参数官方工具链支持验证
-info "编译器参数支持验证（ZyCromerZ $CLANG_DIR_NAME）:"
+info "编译器参数支持验证（$CLANG_DIR_NAME）:"
 if grep -qE "error:|not supported|unknown (argument|target|option|flag|feature)" < <(clang --target=aarch64-linux-gnu -x c -mcpu=oryon-1 -### -c /dev/null 2>&1); then
   echo "  ✗ -mcpu=oryon-1 不被工具链支持！" | tee -a "$LOG_FILE"
   exit 1
@@ -409,10 +409,6 @@ elif [ -n "${ZRAM_TUNE_REV:-}" ] && [ -f out/vmlinux ]; then
   else
     die "zram 调优未编入内核（$ZRAM_TUNE_REV 缺失，疑似增量构建复用了旧目标文件）"
   fi
-fi
-# KMI 检查：Module.symvers 的 md5（导出符号 CRC 应与基线一致）
-if [ -f out/Module.symvers ]; then
-  info "Module.symvers: $(wc -l < out/Module.symvers) 行 md5=$(md5sum out/Module.symvers | awk '{print $1}')"
 fi
 # 结构体布局（若环境有 pahole）
 if command -v pahole >/dev/null 2>&1 && [ -f out/vmlinux ]; then
