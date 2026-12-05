@@ -72,7 +72,7 @@ make_defconfig() {
   [ -f out/usr/include/linux/unistd.h ] || die "out/usr/include 未生成，KSU preinit 将不可用"
 
   # 性能项是否真的落到最终 .config（defconfig 里的 "# ... is not set" 可能被 select）
-  for _c in INIT_ON_ALLOC_DEFAULT_ON SHUFFLE_PAGE_ALLOCATOR; do
+  for _c in INIT_ON_ALLOC_DEFAULT_ON SHUFFLE_PAGE_ALLOCATOR RANDOMIZE_KSTACK_OFFSET_DEFAULT PER_VMA_LOCK_STATS; do
     if grep -q "^CONFIG_$_c=y" out/.config; then
       warn "$_c 仍为 y：性能优化未生效"
     else
@@ -128,8 +128,7 @@ if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]]; then
   grep -q '^# CONFIG_ZRAM is not set' out/.config || die "memcomp 需要 CONFIG_ZRAM=n"
   grep -q '^# CONFIG_ZSWAP is not set' out/.config || die "memcomp 需要 CONFIG_ZSWAP=n"
 fi
-assert_config CONFIG_PER_VMA_LOCK_STATS "per-VMA lock 统计"
-assert_config CONFIG_IOMMU_DEFAULT_DMA_STRICT "IOMMU 严格模式"
+assert_config CONFIG_IOMMU_DEFAULT_DMA_LAZY "IOMMU 延迟刷新模式 (DMA_LAZY)"
 
 
 # ABI 保护：task_struct 字段相关选项任何模式都不许关
@@ -356,7 +355,7 @@ if [ -f out/arch/arm64/boot/Image ]; then
   if [[ "${ADIOS_ENABLE:-true}" == "true" ]]; then assert_ikcfg CONFIG_MQ_IOSCHED_ADIOS; fi
   if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]]; then assert_ikcfg CONFIG_MEMCOMP; fi
   assert_ikcfg CONFIG_SECTION_MISMATCH_WARN_ONLY
-  assert_ikcfg CONFIG_PER_VMA_LOCK_STATS
+  assert_ikcfg CONFIG_IOMMU_DEFAULT_DMA_LAZY
   grep -qF "CONFIG_LOCALVERSION=\"${LOCALVER:-}\"" <<< "$IKCFG_TEXT" || die "Image 内嵌 LOCALVERSION 与预期不符（期望 ${LOCALVER:-}），产物配置陈旧，中止"
   info "Image 内嵌配置校验通过"
 fi

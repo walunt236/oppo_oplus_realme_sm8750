@@ -311,6 +311,53 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash "$GITHUB_WORKSPACE/scripts/package.sh"
 
+      - name: 生成构建战报
+        if: always()
+        env:
+          AK3_NAME: ${{ steps.create_zip.outputs.ak3name }}
+        run: |
+          LOG="${LOG_FILE:-}"
+          AK3_PATH="$GITHUB_WORKSPACE/kernel_workspace/${AK3_NAME}"
+          AFDO="N/A"
+          REJECTS="N/A"
+          SYMVERS="N/A"
+          SIZE="N/A"
+
+          if [ -f "$LOG" ]; then
+            line=$(grep -o 'AutoFDO profile 符号匹配率: [0-9.]*%' "$LOG" | tail -n 1)
+            if [ -n "$line" ]; then AFDO="$line"; fi
+            n=$(grep -c '应用失败' "$LOG" || true)
+            if [ -n "$n" ]; then REJECTS="$n 条"; fi
+            line=$(grep -o 'Module.symvers: [0-9]* 行 md5=[0-9a-f]*' "$LOG" | tail -n 1)
+            if [ -n "$line" ]; then SYMVERS="${line#Module.symvers: }"; fi
+          fi
+
+          if [ -n "${AK3_NAME}" ] && [ -f "$AK3_PATH" ]; then
+            SIZE=$(du -h "$AK3_PATH" | cut -f1)
+          fi
+
+          {
+            echo "## 构建战报"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 分支 | ${GITHUB_REF_NAME} |"
+            echo "| Commit | ${GITHUB_SHA:0:7} |"
+            echo "| 诊断模式 | ${DIAGNOSIS:-false} |"
+            echo ""
+            echo "| KSU | MEMCOMP | BORE | ADIOS | BBR3 | AutoFDO | O3_SELECTIVE | CLEAN_BUILD |"
+            echo "| --- | --- | --- | --- | --- | --- | --- | --- |"
+            echo "| ${KSU_TYPE:-} | ${MEMCOMP_ENABLE:-} | ${BORE_ENABLE:-} | ${ADIOS_ENABLE:-} | ${BBR3_ENABLE:-} | ${AFDO_MODE:-} | ${O3_SELECTIVE:-} | ${CLEAN_BUILD:-} |"
+            echo ""
+            echo "### 关键指标"
+            echo "| 指标 | 值 |"
+            echo "| --- | --- |"
+            echo "| AutoFDO 符号匹配率 | ${AFDO} |"
+            echo "| 补丁失败/跳过 | ${REJECTS} |"
+            echo "| Module.symvers | ${SYMVERS} |"
+            echo "| 产物 | ${AK3_NAME:-N/A}（${SIZE}） |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # 产物原本只存在 VM 磁盘上（保留 5 个历史包），VM 磁盘损坏即全部丢失；
       # 这里再上传一份到 GitHub，7 天后自动过期
       - name: 上传安装包

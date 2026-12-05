@@ -147,7 +147,9 @@ info "启用 HZ=300..."
 cd "$GITHUB_WORKSPACE/kernel_workspace"
 cat "$GITHUB_WORKSPACE/configs/features/hz300.config" >> "$DCFG"
 
-echo "CONFIG_PER_VMA_LOCK_STATS=y" >> ./common/arch/arm64/configs/gki_defconfig
+# per-VMA lock 统计只影响 /proc 统计，热路径无收益，默认关闭
+sed -i '/CONFIG_PER_VMA_LOCK_STATS/d' ./common/arch/arm64/configs/gki_defconfig
+echo "# CONFIG_PER_VMA_LOCK_STATS is not set" >> ./common/arch/arm64/configs/gki_defconfig
 
 cat "$GITHUB_WORKSPACE/configs/features/perf_toggles.config" >> "$DCFG"
 # BORE 配置（BORE_ENABLE=true 才注入）
