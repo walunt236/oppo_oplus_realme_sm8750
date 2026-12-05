@@ -324,11 +324,11 @@ jobs:
           SIZE="N/A"
 
           if [ -f "$LOG" ]; then
-            line=$(grep -o 'AutoFDO profile 符号匹配率: [0-9.]*%' "$LOG" | tail -n 1)
+            line=$(grep -o 'AutoFDO profile 符号匹配率: [0-9.]*%' "$LOG" | tail -n 1 || true)
             if [ -n "$line" ]; then AFDO="$line"; fi
             n=$(grep -c '应用失败' "$LOG" || true)
             if [ -n "$n" ]; then REJECTS="$n 条"; fi
-            line=$(grep -o 'Module.symvers: [0-9]* 行 md5=[0-9a-f]*' "$LOG" | tail -n 1)
+            line=$(grep -o 'Module.symvers: [0-9]* 行 md5=[0-9a-f]*' "$LOG" | tail -n 1 || true)
             if [ -n "$line" ]; then SYMVERS="${line#Module.symvers: }"; fi
           fi
 
