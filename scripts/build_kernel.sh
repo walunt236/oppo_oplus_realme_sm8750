@@ -169,6 +169,38 @@ if [[ "${BORE_ENABLE:-true}" == "true" ]] && [ -f kernel/sched/Makefile ] && ! g
   info "BORE 调度器已启用局部 -O3（不含 Polly）"
 fi
 
+# Android binder 热路径局部 -O3（不开 Polly）
+if [ -f drivers/android/Makefile ] && ! grep -q 'CFLAGS_binder.o += -O3' drivers/android/Makefile; then
+  {
+    echo 'CFLAGS_binder.o += -O3'
+    echo 'CFLAGS_binder_alloc.o += -O3'
+  } >> drivers/android/Makefile
+  info "binder 热路径已启用局部 -O3（不含 Polly）"
+fi
+
+# 调度器核心 fair.c 局部 -O3（不开 Polly）
+if [ -f kernel/sched/Makefile ] && ! grep -q 'CFLAGS_fair.o += -O3' kernel/sched/Makefile; then
+  echo 'CFLAGS_fair.o += -O3' >> kernel/sched/Makefile
+  info "调度器 fair.c 已启用局部 -O3（不含 Polly）"
+fi
+
+# BBRv3 拥塞控制热路径局部 -O3（不开 Polly）
+if [[ "${BBR3_ENABLE:-true}" == "true" ]] && [ -f net/ipv4/Makefile ] && ! grep -q 'CFLAGS_tcp_bbr3.o += -O3' net/ipv4/Makefile; then
+  echo 'CFLAGS_tcp_bbr3.o += -O3' >> net/ipv4/Makefile
+  info "BBRv3 热路径已启用局部 -O3（不含 Polly）"
+fi
+
+# f2fs 核心热路径局部 -O3（不开 Polly）
+if [ -f fs/f2fs/Makefile ] && ! grep -q 'CFLAGS_data.o += -O3' fs/f2fs/Makefile; then
+  {
+    echo 'CFLAGS_data.o += -O3'
+    echo 'CFLAGS_node.o += -O3'
+    echo 'CFLAGS_file.o += -O3'
+    echo 'CFLAGS_compress.o += -O3'
+  } >> fs/f2fs/Makefile
+  info "f2fs 核心热路径已启用局部 -O3（不含 Polly）"
+fi
+
 # DMA-BUF 页池扩容
 cd "$GITHUB_WORKSPACE/kernel_workspace"
 SYS_HEAP=$(find common drivers -name "system_heap.c" 2>/dev/null | head -n 1 || true)
@@ -212,6 +244,42 @@ else
 fi
 rm -rf "$MLGO_PROBE_DIR"
 
+# ThinLTO 链接期 -mllvm 能力探针：这些开关只在 ld.lld 的 LTO 后端生效，
+# 逐项探测后汇总到 LTO_LD_FLAGS，由 ld-wrapper 透传给 ld.lld；不支持则跳过。
+LTO_LD_FLAGS=""
+LTO_PROBE_DIR=$(mktemp -d)
+printf 'int add(int a, int b) { return a + b; }\n' > "$LTO_PROBE_DIR/p.c"
+lto_probe() {
+  local flag="$1" desc="$2"
+  if clang --target=aarch64-linux-gnu -O2 -flto=thin -fuse-ld=lld -nostdlib -shared \
+       -Wl,"$flag" -o "$LTO_PROBE_DIR/p.so" "$LTO_PROBE_DIR/p.c" 2>"$LTO_PROBE_DIR/err"; then
+    LTO_LD_FLAGS="${LTO_LD_FLAGS:+$LTO_LD_FLAGS }$flag"
+    info "链接期参数已启用：$desc（$flag）"
+  else
+    warn "链接期参数不支持，跳过：$desc（$flag）"
+  fi
+}
+lto_probe "-mllvm=-enable-ext-tsp-block-placement=1" "扩展 TSP 基本块布局"
+lto_probe "-mllvm=-import-instr-limit=300" "LTO 导入指令上限"
+lto_probe "-mllvm=-inline-threshold=300" "内联阈值"
+lto_probe "-mllvm=-inlinehint-threshold=500" "内联提示阈值"
+lto_probe "-mllvm=-partial-unrolling-threshold=16" "部分循环展开阈值"
+lto_probe "-mllvm=-align-all-nofallthru-blocks=5" "基本块对齐"
+if [ "$AFDO_PROFILE_VALID" -eq 1 ]; then
+  lto_probe "-mllvm=-sample-profile-max-propagate-iterations=300" "AutoFDO 采样传播迭代上限"
+  # Kbuild 的 scripts/Makefile.autofdo 已把 --lto-sample-profile 写入 KBUILD_LDFLAGS；
+  # 只有检测不到时才在此兜底注入，避免重复传参。
+  if ! grep -q -- "--lto-sample-profile" "$GITHUB_WORKSPACE/kernel_workspace/common/scripts/Makefile.autofdo"; then
+    LTO_LD_FLAGS="${LTO_LD_FLAGS:+$LTO_LD_FLAGS }--lto-sample-profile=$AFDO_PROFILE"
+    info "链接期参数已启用：AutoFDO 采样 profile（--lto-sample-profile=$AFDO_PROFILE）"
+  else
+    info "链接期参数跳过：--lto-sample-profile（Kbuild 已通过 Makefile.autofdo 传递）"
+  fi
+fi
+rm -rf "$LTO_PROBE_DIR"
+export LTO_LD_FLAGS
+info "ThinLTO 链接期参数（LTO_LD_FLAGS）：${LTO_LD_FLAGS:-（无）}"
+
 # 按工具链版本隔离 ThinLTO 缓存：换 Clang 时旧 bitcode 缓存不参与复用，避免混用
 THINLTO_CACHE="$HOME/.thinlto-cache/${CLANG_DIR_NAME:?}"
 mkdir -p "$THINLTO_CACHE"
@@ -238,7 +306,7 @@ esac
 if [ "$APPLY_ORDER" = 1 ] && [ -n "${HOTFILE:-}" ] && [ -s "${HOTFILE:-}" ]; then
   ORDER="--symbol-ordering-file=$HOTFILE"
 fi
-exec ld.lld --thinlto-cache-dir="${THINLTO_CACHE:?}" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="$(nproc --all)" $ORDER ${MLGO_LD_FLAG:+$MLGO_LD_FLAG} "$@"
+exec ld.lld --thinlto-cache-dir="${THINLTO_CACHE:?}" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="$(nproc --all)" $ORDER ${MLGO_LD_FLAG:+$MLGO_LD_FLAG} ${LTO_LD_FLAGS:-} "$@"
 EOF
 chmod +x ld-wrapper
 
