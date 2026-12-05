@@ -20,6 +20,9 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# 独立执行时也能拿到当前工具链目录名（build.env 是构建参数唯一来源）
+# shellcheck source=build.env
+if [ -f "$HERE/build.env" ]; then . "$HERE/build.env"; fi
 AFDO_DIR="${AFDO_DIR:-$HOME/.cache_patches/afdo}"
 OUT="$AFDO_DIR/kernel.afdo"
 VMLINUX="${AFDO_VMLINUX:-$AFDO_DIR/vmlinux.latest}"
@@ -28,9 +31,15 @@ VMLINUX="${AFDO_VMLINUX:-$AFDO_DIR/vmlinux.latest}"
 [ -s "$VMLINUX" ] || { echo "[ERROR] 找不到 vmlinux: $VMLINUX"; echo "        先跑一次 afdo_mode=generate 的构建"; exit 1; }
 
 PROFDATA=""
-for c in "$HOME"/.toolchains/*/bin/llvm-profdata /opt/toolchains/bin/llvm-profdata; do
-  if [ -x "$c" ]; then PROFDATA="$c"; break; fi
-done
+# 优先当前 CLANG_DIR_NAME 对应工具链，保证重采 AutoFDO 与内核构建工具链严格一致
+PREFERRED_PROFDATA="$HOME/.toolchains/${CLANG_DIR_NAME:-Clang-19.1.2-20261202}/bin/llvm-profdata"
+if [ -x "$PREFERRED_PROFDATA" ]; then
+  PROFDATA="$PREFERRED_PROFDATA"
+else
+  for c in "$HOME"/.toolchains/*/bin/llvm-profdata /opt/toolchains/bin/llvm-profdata; do
+    if [ -x "$c" ]; then PROFDATA="$c"; break; fi
+  done
+fi
 [ -n "$PROFDATA" ] || { echo "[ERROR] 找不到 llvm-profdata"; exit 1; }
 
 TMP="$(mktemp -d)"

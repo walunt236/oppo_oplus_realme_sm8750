@@ -157,6 +157,18 @@ if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]] && [ -f mm/Makefile ] && ! grep -q
   info "memcomp 核心热路径已启用局部 -O3（不含 Polly）"
 fi
 
+# ADIOS 调度器热路径局部 -O3（不开 Polly）
+if [[ "${ADIOS_ENABLE:-true}" == "true" ]] && [ -f block/Makefile ] && ! grep -q 'CFLAGS_adios.o += -O3' block/Makefile; then
+  echo 'CFLAGS_adios.o += -O3' >> block/Makefile
+  info "ADIOS 调度器已启用局部 -O3（不含 Polly）"
+fi
+
+# BORE 调度器热路径局部 -O3（不开 Polly）
+if [[ "${BORE_ENABLE:-true}" == "true" ]] && [ -f kernel/sched/Makefile ] && ! grep -q 'CFLAGS_bore.o += -O3' kernel/sched/Makefile; then
+  echo 'CFLAGS_bore.o += -O3' >> kernel/sched/Makefile
+  info "BORE 调度器已启用局部 -O3（不含 Polly）"
+fi
+
 # DMA-BUF 页池扩容
 cd "$GITHUB_WORKSPACE/kernel_workspace"
 SYS_HEAP=$(find common drivers -name "system_heap.c" 2>/dev/null | head -n 1 || true)
