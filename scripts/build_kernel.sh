@@ -289,14 +289,14 @@ fi
 
 # 编译器参数官方工具链支持验证
 info "编译器参数支持验证（ZyCromerZ $CLANG_DIR_NAME）:"
-if grep -qE "error|unknown|not supported" < <(clang -mcpu=oryon-1 -### -c /dev/null 2>&1); then
+if grep -qE "error:|not supported|unknown (argument|target|option|flag|feature)" < <(clang --target=aarch64-linux-gnu -x c -mcpu=oryon-1 -### -c /dev/null 2>&1); then
   echo "  ✗ -mcpu=oryon-1 不被工具链支持！" | tee -a "$LOG_FILE"
   exit 1
 else
   echo "  ✓ -mcpu=oryon-1（Oryon 目标）" | tee -a "$LOG_FILE"
 fi
 if [ "$AFDO_PROFILE_VALID" -eq 1 ]; then
-  if grep -qE "error|unknown|not supported" < <(clang -fprofile-sample-use="$AFDO_PROFILE" -fprofile-sample-accurate -fdebug-info-for-profiling -mllvm -enable-fs-discriminator=true -mllvm -sample-profile-max-propagate-iterations=300 -### -c /dev/null 2>&1); then
+  if grep -qE "error:|not supported|unknown (argument|target|option|flag|feature)" < <(clang --target=aarch64-linux-gnu -x c -fprofile-sample-use="$AFDO_PROFILE" -fprofile-sample-accurate -fdebug-info-for-profiling -mllvm -enable-fs-discriminator=true -mllvm -sample-profile-max-propagate-iterations=300 -### -c /dev/null 2>&1); then
     echo "  ✗ AutoFDO 参数不被工具链支持！" | tee -a "$LOG_FILE"
     exit 1
   else
@@ -312,20 +312,20 @@ else
   warn "未提供 AutoFDO profile，本次跳过 AutoFDO 相关优化"
 fi
 for flag in "-O3" "-falign-functions=32" "-falign-loops=32" "-moutline-atomics" "-fno-semantic-interposition" "-fno-math-errno" "-mllvm -polly"; do
-  if grep -qE "error|unknown|not supported" < <(clang $flag -### -c /dev/null 2>&1); then
+  if grep -qE "error:|not supported|unknown (argument|target|option|flag|feature)" < <(clang --target=aarch64-linux-gnu -x c $flag -### -c /dev/null 2>&1); then
     echo "  ✗ $flag 不被工具链支持！" | tee -a "$LOG_FILE"
   else
     echo "  ✓ $flag" | tee -a "$LOG_FILE"
   fi
 done
 for m in enable-misched import-instr-limit enable-load-pre inline-threshold inlinehint-threshold enable-aarch64-lsr-cost-opt enable-aarch64-or-like-select vectorizer-min-trip-count unroll-threshold enable-loop-distribute; do
-  if grep -qE "error|unknown" < <(echo 'int f(int x){return x+1;}' | clang -x c - -fsyntax-only -mllvm -$m=1 2>&1); then
+  if grep -qE "error|unknown" < <(echo 'int f(int x){return x+1;}' | clang --target=aarch64-linux-gnu -x c - -fsyntax-only -mllvm -$m=1 2>&1); then
     echo "  ✗ -mllvm -$m 不被工具链支持！" | tee -a "$LOG_FILE"
   else
     echo "  ✓ -mllvm -$m" | tee -a "$LOG_FILE"
   fi
 done
-if grep -qE "error|unknown" < <(echo 'int f(int x){return x*2;}' | clang -x c - -fsyntax-only -mllvm -polly -mllvm -polly-vectorizer=stripmine 2>&1); then
+if grep -qE "error|unknown" < <(echo 'int f(int x){return x*2;}' | clang --target=aarch64-linux-gnu -x c - -fsyntax-only -mllvm -polly -mllvm -polly-vectorizer=stripmine 2>&1); then
   echo "  ✗ Polly（-mllvm -polly -polly-vectorizer=stripmine）不被工具链支持！" | tee -a "$LOG_FILE"
 else
   echo "  ✓ Polly（-mllvm -polly -polly-vectorizer=stripmine）" | tee -a "$LOG_FILE"
