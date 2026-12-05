@@ -21,9 +21,9 @@ SUKI_CACHE_DIR="${SUKI_CACHE_DIR:-$HOME/.cache_patches/sukisu_patches}"
 if [[ "$LZ4KD_ENABLE" == "true" ]]; then
   cd "$GITHUB_WORKSPACE/kernel_workspace/common"
 
-  cp -r "$SUKI_CACHE_DIR/other/zram/lz4k/include/linux/"* ./include/linux/
-  cp -r "$SUKI_CACHE_DIR/other/zram/lz4k/lib/"* ./lib/
-  cp -r "$SUKI_CACHE_DIR/other/zram/lz4k/crypto/"* ./crypto/
+  cp -R "$SUKI_CACHE_DIR/other/zram/lz4k/include/linux/"* ./include/linux/
+  cp -R "$SUKI_CACHE_DIR/other/zram/lz4k/lib/"* ./lib/
+  cp -R "$SUKI_CACHE_DIR/other/zram/lz4k/crypto/"* ./crypto/
   cp "$SUKI_CACHE_DIR/other/zram/zram_patch/6.6/lz4kd.patch" ./
   patch -p1 -F 3 < lz4kd.patch || true
 

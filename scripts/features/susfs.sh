@@ -25,7 +25,7 @@ if [[ "$SUSFS_ENABLE" == "true" ]]; then
     info "添加 susfs 补丁..."
 
     rm -rf susfs4ksu
-    cp -r "$SUSFS_CACHE_DIR" susfs4ksu
+    cp -R "$SUSFS_CACHE_DIR" susfs4ksu
 
     cp "$GITHUB_WORKSPACE/other_patch/ksu/69_hide_stuff.patch" ./common/69_hide_stuff.patch
 

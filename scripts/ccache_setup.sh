@@ -27,7 +27,7 @@ echo "CCACHE_SLOPPINESS=file_macro,time_macros,include_file_mtime,include_file_c
 if [[ "$CCACHE_DEBUG_INPUT" == "true" ]]; then
   echo "CCACHE_LOGFILE=$GITHUB_WORKSPACE/kernel_workspace/ccache.log" >> "$GITHUB_ENV"
 fi
-if ccache --help 2>&1 | grep -q 'depend_mode'; then
+if grep -q 'depend_mode' < <(ccache --help 2>&1); then
   echo "CCACHE_DEPEND=true" >> "$GITHUB_ENV"
 fi
 
