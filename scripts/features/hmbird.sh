@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HMBIRD 模块：Overwriter / Hmbird Defconfig / 11 个内存与 IO 补丁 / EnablePOLLY / mm 依赖补丁
+# HMBIRD 模块：Overwriter / Hmbird Defconfig / 11 个内存与 IO 补丁 / mm 依赖补丁
 # 来源：scripts/apply_patches.sh 原第 87-152 行（原样搬迁）
 # 开关：无（原块始终执行）
 set -euo pipefail
@@ -73,13 +73,10 @@ for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure
     warn "[HMBIRD] $p 应用失败或已存在，跳过"
   fi
 done
-# EnablePOLLY：Polly 循环优化（优先用缓存，失败再下载）
-if [ -f "$HOME/.cache_patches/zram_patches/common/EnablePOLLY.patch" ]; then
-  patch -p1 --forward -f < "$HOME/.cache_patches/zram_patches/common/EnablePOLLY.patch" || warn "EnablePOLLY.patch 应用失败，继续..."
-else
-  fetch_gh_file "mrcxlinux/kernel_patches" "common/EnablePOLLY.patch" "main" "/tmp/EnablePOLLY.patch" || warn "EnablePOLLY.patch 下载失败，继续..."
-  patch -p1 --forward -f < /tmp/EnablePOLLY.patch || warn "EnablePOLLY.patch 应用失败，继续..."
-fi
+# EnablePOLLY.patch 已移除：它给顶级 Makefile 全内核强开 Polly（-fvectorize -funroll-loops
+# -mllvm -polly-invariant-load-hoisting / -polly-loopfusion-greedy 等），架空了 O3_SELECTIVE
+# 只优化 lib/、crypto/ 的设计，也是升级 Clang 版本的风险源。Polly 现仅由
+# build_kernel.sh 的 O3_SELECTIVE 在 lib/ 与 crypto/ 局部启用。
 
 # mm_slab / mm_kvmalloc：2026-11-27 的 #59 构建（移除这两个补丁）在真机上卡开机，
 # 回滚后正常。两者暂定为“vendor 树隐性依赖”，在定位清楚前保留（见 other_patch/mm/）。

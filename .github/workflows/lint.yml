@@ -30,3 +30,12 @@ jobs:
 
       - name: shellcheck
         run: shellcheck -S warning -x scripts/*.sh scripts/features/*.sh
+
+      # actionlint：校验 workflow 表达式、上下文变量、inputs 拼写、权限与引用正确性。
+      # shellcheck 集成显式关闭（-shellcheck=）：内联 run 块的语法已由 scripts/lint.sh
+      # 的 bash -n 覆盖，且避免 shellcheck 版本差异把既有代码的 info 级建议变成红灯
+      # （当前唯一命中：kernel.yml 内 AutoFDO 步骤的 SC2012）。
+      - name: actionlint
+        run: |
+          bash <(curl -sSf https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -no-color -shellcheck=

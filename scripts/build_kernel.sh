@@ -136,12 +136,6 @@ assert_config CONFIG_IOMMU_DEFAULT_DMA_STRICT "IOMMU 严格模式"
 grep -q '^CONFIG_TASK_IO_ACCOUNTING=y' out/.config || die "ABI 保护：CONFIG_TASK_IO_ACCOUNTING 被关闭，会破坏 task_struct 布局"
 grep -q '^CONFIG_TASK_XACCT=y' out/.config || die "ABI 保护：CONFIG_TASK_XACCT 被关闭，会破坏 task_struct 布局"
 
-if grep -q '^CONFIG_LLVM_POLLY=y' out/.config; then
-  info "LLVM POLLY 配置生效"
-else
-  warn "LLVM_POLLY 未在 .config 中出现（补丁可能未完全生效），跳过校验继续"
-fi
-
 if [[ "$DIAGNOSIS" == "true" ]]; then
   info "诊断模式开启，已导出 build_config.txt"
   cp out/.config out/build_config.txt
@@ -221,7 +215,7 @@ KCFLAGS_EXTRA+=" -mllvm -enable-misched=true -mllvm -import-instr-limit=300 -fal
 # 已移除的激进/实验性 pass（上游曾因 miscompile 关闭，或对内联汇编/中断上下文的寄存器
 # 分配不安全）：-enable-gvn-hoist / -enable-loopinterchange / -enable-ipra /
 # -enable-phi-of-ops / -enable-dse-partial-store-merging。
-KCFLAGS_EXTRA+=" -mllvm -enable-load-pre -mllvm -polly-opt-outer-coincidence=true -mllvm -inline-threshold=300 -mllvm -inlinehint-threshold=500"
+KCFLAGS_EXTRA+=" -mllvm -enable-load-pre -mllvm -inline-threshold=300 -mllvm -inlinehint-threshold=500"
 KCFLAGS_EXTRA+=" -mllvm -enable-aarch64-lsr-cost-opt -mllvm -enable-aarch64-or-like-select -mllvm -vectorizer-min-trip-count=2"
 KCFLAGS_EXTRA+=" -mllvm -unroll-threshold=300 -mllvm -enable-loop-distribute"
 # Oryon 特调外挂（对应 LLVM #172422，2025-12-31）：
@@ -304,7 +298,7 @@ for flag in "-O3" "-falign-functions=32" "-falign-loops=32" "-moutline-atomics" 
     echo "  ✓ $flag" | tee -a "$LOG_FILE"
   fi
 done
-for m in enable-misched import-instr-limit enable-load-pre polly-opt-outer-coincidence inline-threshold inlinehint-threshold enable-aarch64-lsr-cost-opt enable-aarch64-or-like-select vectorizer-min-trip-count unroll-threshold enable-loop-distribute; do
+for m in enable-misched import-instr-limit enable-load-pre inline-threshold inlinehint-threshold enable-aarch64-lsr-cost-opt enable-aarch64-or-like-select vectorizer-min-trip-count unroll-threshold enable-loop-distribute; do
   if echo 'int f(int x){return x+1;}' | clang -x c - -fsyntax-only -mllvm -$m=1 2>&1 | grep -qE "error|unknown"; then
     echo "  ✗ -mllvm -$m 不被工具链支持！" | tee -a "$LOG_FILE"
   else
