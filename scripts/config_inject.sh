@@ -95,10 +95,14 @@ fi
 # 进程拿到大 folio，规避 mTHP × UFFDIO_MOVE 的已知缺陷；非 memcomp 模式维持 madvise，
 # 启动后由用户态 service.sh 按需切换。
 THP_MODE="madvise"
+MEMCOMP_CMDLINE=""
+MEMCOMP_DESC=""
 if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]]; then
   THP_MODE="never"
+  MEMCOMP_CMDLINE=" memcomp.pool_pct=25 memcomp.compressor=${MEMCOMP_COMPRESSOR:-zstd}"
+  MEMCOMP_DESC=", memcomp.pool_pct=25, compressor=${MEMCOMP_COMPRESSOR:-zstd}"
 fi
-BOOT_CMDLINE_EXTRA=" schedstats=disable panic=30 page_alloc.shuffle=0 cryptomgr.notests rcutree.blimit=1024 workqueue.power_efficient=1 skew_tick=0 random.trust_cpu=on kfence.sample_interval=0 loglevel=3 transparent_hugepage=${THP_MODE} kasan=off init_on_alloc=0"
+BOOT_CMDLINE_EXTRA=" schedstats=disable panic=30 page_alloc.shuffle=0 cryptomgr.notests rcutree.blimit=1024 workqueue.power_efficient=1 skew_tick=0 random.trust_cpu=on kfence.sample_interval=0 loglevel=3 transparent_hugepage=${THP_MODE} kasan=off init_on_alloc=0${MEMCOMP_CMDLINE}"
 
 # 幂等：已经注入过就跳过，避免重复执行时追加第二行
 if ! grep -q "strlcat.*boot_command_line" "$TARGET_MAIN"; then
@@ -106,7 +110,7 @@ if ! grep -q "strlcat.*boot_command_line" "$TARGET_MAIN"; then
 fi
 
 if grep -q "strlcat.*boot_command_line" "$TARGET_MAIN"; then
-  info "cmdline 注入成功（transparent_hugepage=${THP_MODE}）"
+  info "cmdline 注入成功（transparent_hugepage=${THP_MODE}${MEMCOMP_DESC}）"
 else
   error "cmdline 注入失败"
   exit 1

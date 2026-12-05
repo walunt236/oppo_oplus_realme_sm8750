@@ -63,6 +63,14 @@ on:
         required: true
         type: boolean
         default: false
+      memcomp_compressor:
+        description: 'memcomp 压缩算法（zstd=高压缩率 / lz4=ARMv8 NEON 极速解压）'
+        required: true
+        type: choice
+        default: 'zstd'
+        options:
+          - 'zstd'
+          - 'lz4'
       lz4zstd_enable:
         description: '集成lz4/zstd'
         required: true
@@ -147,6 +155,7 @@ jobs:
       BBR3_ENABLE: ${{ inputs.bbr3_enable }}
       SCHED_ENABLE: ${{ inputs.sched_enable }}
       MEMCOMP_ENABLE: ${{ inputs.memcomp_enable }}
+      MEMCOMP_COMPRESSOR: ${{ inputs.memcomp_compressor }}
       LZ4ZSTD_ENABLE: ${{ inputs.lz4zstd_enable }}
       F2FS_ENABLE: ${{ inputs.f2fs_enable }}
       BORE_ENABLE: ${{ inputs.bore_enable }}
@@ -320,7 +329,7 @@ jobs:
           AK3_PATH="$GITHUB_WORKSPACE/kernel_workspace/${AK3_NAME}"
           AFDO="N/A"
           REJECTS="N/A"
-          SYMVERS="N/A"
+          MODE="N/A"
           SIZE="N/A"
 
           if [ -f "$LOG" ]; then
@@ -328,12 +337,21 @@ jobs:
             if [ -n "$line" ]; then AFDO="$line"; fi
             n=$(grep -c '应用失败' "$LOG" || true)
             if [ -n "$n" ]; then REJECTS="$n 条"; fi
-            line=$(grep -o 'Module.symvers: [0-9]* 行 md5=[0-9a-f]*' "$LOG" | tail -n 1 || true)
-            if [ -n "$line" ]; then SYMVERS="${line#Module.symvers: }"; fi
+            if grep -q '增量编译' "$LOG" 2>/dev/null; then
+              MODE="增量编译"
+            elif grep -q '全量模式' "$LOG" 2>/dev/null; then
+              MODE="全量模式"
+            fi
           fi
 
           if [ -n "${AK3_NAME}" ] && [ -f "$AK3_PATH" ]; then
             SIZE=$(du -h "$AK3_PATH" | cut -f1)
+          fi
+
+          if [ "${MEMCOMP_ENABLE:-false}" = "true" ]; then
+            MEMCOMP_INFO="${MEMCOMP_COMPRESSOR:-zstd} (pool_pct=25)"
+          else
+            MEMCOMP_INFO="off"
           fi
 
           {
@@ -354,7 +372,8 @@ jobs:
             echo "| --- | --- |"
             echo "| AutoFDO 符号匹配率 | ${AFDO} |"
             echo "| 补丁失败/跳过 | ${REJECTS} |"
-            echo "| Module.symvers | ${SYMVERS} |"
+            echo "| 构建模式 | ${MODE} |"
+            echo "| MEMCOMP 算法 | ${MEMCOMP_INFO} |"
             echo "| 产物 | ${AK3_NAME:-N/A}（${SIZE}） |"
           } >> "$GITHUB_STEP_SUMMARY"
 

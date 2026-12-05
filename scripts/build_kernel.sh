@@ -25,7 +25,7 @@ cd "$GITHUB_WORKSPACE/kernel_workspace/common"
 PATCH_HASH=$( { \
   git status --porcelain 2>/dev/null; \
   git diff 2>/dev/null; \
-  printf '%s|%s|%s\n' "${O3_SELECTIVE:-true}" "${AFDO_MODE:-off}" "${MEMCOMP_ENABLE:-false}"; \
+  printf '%s|%s|%s|%s\n' "${O3_SELECTIVE:-true}" "${AFDO_MODE:-off}" "${MEMCOMP_ENABLE:-false}" "${MEMCOMP_COMPRESSOR:-zstd}"; \
   if [ -f "$GITHUB_WORKSPACE/other_patch/memcomp/memcomp-overlay.tar.gz" ]; then md5sum "$GITHUB_WORKSPACE/other_patch/memcomp/memcomp-overlay.tar.gz"; fi; \
   md5sum "$GITHUB_WORKSPACE/scripts/build_kernel.sh"; \
 } | md5sum | cut -d' ' -f1 || true )
@@ -149,6 +149,12 @@ if [[ "$O3_SELECTIVE" == "true" ]]; then
     fi
   done
   info "选择性O3与Polly配置完成"
+fi
+
+# memcomp 核心热路径局部 -O3（不开 Polly）
+if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]] && [ -f mm/Makefile ] && ! grep -q 'CFLAGS_memcomp.o += -O3' mm/Makefile; then
+  echo 'CFLAGS_memcomp.o += -O3' >> mm/Makefile
+  info "memcomp 核心热路径已启用局部 -O3（不含 Polly）"
 fi
 
 # DMA-BUF 页池扩容
