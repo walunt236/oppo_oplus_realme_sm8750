@@ -94,7 +94,10 @@ sed -i -e '/^CONFIG_UBSAN/d' \
        -e '/^CONFIG_INIT_STACK_ALL_PATTERN=/d' \
        -e '/^CONFIG_KFENCE_SAMPLE_INTERVAL=/d' \
        -e '/^CONFIG_KFENCE_STATIC_KEYS=/d' \
-       -e '/^CONFIG_SECURITY_SELINUX_AVC_HASH_BITS=/d' "$DCFG"
+       -e '/^CONFIG_SECURITY_SELINUX_AVC_HASH_BITS=/d' \
+       -e '/^CONFIG_STACKPROTECTOR_STRONG=/d' \
+       -e '/^# CONFIG_BPF_UNPRIV_DEFAULT_OFF is not set/d' \
+       -e '/^CONFIG_BPF_UNPRIV_DEFAULT_OFF=/d' "$DCFG"
 cat "$GITHUB_WORKSPACE/configs/features/ubsan_oem.config" >> "$DCFG"
 
 # cmdline 注入：必须插在 arch/arm64/kernel/setup.c 的 parse_early_param() 之前，
