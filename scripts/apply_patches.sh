@@ -31,6 +31,9 @@ bash "$GITHUB_WORKSPACE/scripts/features/lz4zstd.sh"
 # lz4kd
 bash "$GITHUB_WORKSPACE/scripts/features/lz4kd.sh"
 
+# Android binder 快路径（模块化）
+bash "$GITHUB_WORKSPACE/scripts/features/android.sh"
+
 # HMBIRD 内存/IO 补丁（模块化；Overwriter/Defconfig/固化补丁/mm_* 随块搬迁）
 bash "$GITHUB_WORKSPACE/scripts/features/hmbird.sh"
 

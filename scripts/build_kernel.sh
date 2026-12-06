@@ -142,6 +142,8 @@ assert_config CONFIG_IOMMU_DEFAULT_DMA_LAZY "IOMMU 延迟刷新模式 (DMA_LAZY)
 assert_config CONFIG_INIT_STACK_NONE "INIT_STACK_NONE (关闭自动栈清零)"
 assert_config CONFIG_KFENCE_STATIC_KEYS "KFENCE_STATIC_KEYS (静态键零开销)"
 grep -q '^CONFIG_KFENCE_SAMPLE_INTERVAL=0$' out/.config || die "CONFIG_KFENCE_SAMPLE_INTERVAL 未归零"
+# Phase 3：SELinux AVC 8 倍扩容（4096 槽）生效断言
+grep -q '^CONFIG_SECURITY_SELINUX_AVC_HASH_BITS=12$' out/.config || die "CONFIG_SECURITY_SELINUX_AVC_HASH_BITS 未生效（期望 12）"
 
 
 # ABI 保护：task_struct 字段相关选项任何模式都不许关
@@ -212,6 +214,57 @@ if [[ "${O3_SELECTIVE:-true}" == "true" ]]; then
       echo 'CFLAGS_compress.o += -O3'
     } >> fs/f2fs/Makefile
     info "f2fs 核心热路径已启用局部 -O3（不含 Polly）"
+  fi
+  # Phase 3：实机 AutoFDO Top 50 纯 C 热路径定向 -O3（均不含 Polly；按 scripts/Makefile.lib
+  # 的 CFLAGS_$(target-stem).o 规则，跨目录对象用 basetarget 名，如 ss/avtab.o → CFLAGS_avtab.o）
+  # 明确排除：kernel/time/sched_clock.o（noinstr 临界路径）与全部 .S 汇编（clear_page/copy_page/
+  # lz4armv8/sha2-ce 等）。
+
+  # SELinux：avc_lookup 7.0k + avtab_search_node 41.3k + cond_compute_av 3.6k 样本
+  if [ -f security/selinux/Makefile ] && ! grep -q 'CFLAGS_avc.o += -O3' security/selinux/Makefile; then
+    {
+      echo 'CFLAGS_avc.o += -O3'
+      echo 'CFLAGS_avtab.o += -O3'
+      echo 'CFLAGS_conditional.o += -O3'
+      echo 'CFLAGS_services.o += -O3'
+    } >> security/selinux/Makefile
+    info "SELinux avc/avtab/conditional/services 已启用局部 -O3（不含 Polly）"
+  fi
+
+  # 调度器核心 core.o（finish_task_switch 243.5k + __schedule 14.2k）
+  if [ -f kernel/sched/Makefile ] && ! grep -q 'CFLAGS_core.o += -O3' kernel/sched/Makefile; then
+    echo 'CFLAGS_core.o += -O3' >> kernel/sched/Makefile
+    info "调度器 core.o 已启用局部 -O3（不含 Polly）"
+  fi
+
+  # mm：slub 6.2k + memcontrol 9.7k + memory 5.0k + page_alloc 3.8k 样本
+  if [ -f mm/Makefile ] && ! grep -q 'CFLAGS_slub.o += -O3' mm/Makefile; then
+    {
+      echo 'CFLAGS_slub.o += -O3'
+      echo 'CFLAGS_memcontrol.o += -O3'
+      echo 'CFLAGS_memory.o += -O3'
+      echo 'CFLAGS_page_alloc.o += -O3'
+    } >> mm/Makefile
+    info "mm slub/memcontrol/memory/page_alloc 已启用局部 -O3（不含 Polly）"
+  fi
+
+  # fs：file.o 11.1k（__fget_files/get_unused_fd_flags）+ seq_file.o 9.3k（seq_put_hex_ll）
+  if [ -f fs/Makefile ] && ! grep -q 'CFLAGS_file.o += -O3' fs/Makefile; then
+    {
+      echo 'CFLAGS_file.o += -O3'
+      echo 'CFLAGS_seq_file.o += -O3'
+    } >> fs/Makefile
+    info "fs file/seq_file 已启用局部 -O3（不含 Polly）"
+  fi
+
+  # kernel/futex/waitwake.o（futex_wake 3.8k）与 kernel/workqueue.o（queue_work_on 4.1k）
+  if [ -f kernel/futex/Makefile ] && ! grep -q 'CFLAGS_waitwake.o += -O3' kernel/futex/Makefile; then
+    echo 'CFLAGS_waitwake.o += -O3' >> kernel/futex/Makefile
+    info "futex waitwake.o 已启用局部 -O3（不含 Polly）"
+  fi
+  if [ -f kernel/Makefile ] && ! grep -q 'CFLAGS_workqueue.o += -O3' kernel/Makefile; then
+    echo 'CFLAGS_workqueue.o += -O3' >> kernel/Makefile
+    info "workqueue.o 已启用局部 -O3（不含 Polly）"
   fi
 fi
 
@@ -423,6 +476,7 @@ if [ -f out/arch/arm64/boot/Image ]; then
   assert_ikcfg CONFIG_IOMMU_DEFAULT_DMA_LAZY
   assert_ikcfg CONFIG_INIT_STACK_NONE
   assert_ikcfg CONFIG_KFENCE_STATIC_KEYS
+  grep -q '^CONFIG_SECURITY_SELINUX_AVC_HASH_BITS=12$' <<< "$IKCFG_TEXT" || die "Image 内嵌配置 SECURITY_SELINUX_AVC_HASH_BITS 非 12，中止"
   ! grep -q '^CONFIG_UBSAN=y' <<< "$IKCFG_TEXT" || die "Image 内嵌配置仍含 CONFIG_UBSAN=y，中止"
   grep -qF "CONFIG_LOCALVERSION=\"${LOCALVER:-}\"" <<< "$IKCFG_TEXT" || die "Image 内嵌 LOCALVERSION 与预期不符（期望 ${LOCALVER:-}），产物配置陈旧，中止"
   info "Image 内嵌配置校验通过"

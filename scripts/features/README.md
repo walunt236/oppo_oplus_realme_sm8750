@@ -1,4 +1,5 @@
 # 功能模块清单
+| Android binder | features/android.sh | 无（始终执行） | binder_debug 零开销快速路径（unlikely + noinline 慢路径）；binder_alloc_debug 已是宏 |
 
 每个功能一个脚本：scripts/features/<name>.sh
 资产目录：other_patch/<name>/
