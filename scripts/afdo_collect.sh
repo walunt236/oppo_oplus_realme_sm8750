@@ -22,7 +22,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # 独立执行时也能拿到当前工具链目录名（build.env 是构建参数唯一来源）
 # shellcheck source=build.env
-if [ -f "$HERE/build.env" ]; then . "$HERE/build.env"; fi
+if [ -f "$HERE/build.env" ]; then
+  . "$HERE/build.env"
+  export CLANG_DIR_NAME
+fi
 AFDO_DIR="${AFDO_DIR:-$HOME/.cache_patches/afdo}"
 OUT="$AFDO_DIR/kernel.afdo"
 VMLINUX="${AFDO_VMLINUX:-$AFDO_DIR/vmlinux.latest}"
@@ -64,7 +67,8 @@ else
 fi
 
 [ -s "$OUT" ] || { echo "[ERROR] profile 生成失败"; exit 1; }
-FUNCS=$("$PROFDATA" show -sample "$OUT" 2>/dev/null | grep -c '^Function: ' || echo 0)
+FUNCS=$("$PROFDATA" show -sample "$OUT" 2>/dev/null | grep -c '^Function: ' || true)
+FUNCS=${FUNCS:-0}
 HASH=$(md5sum "$OUT" | cut -c1-8)
 rm -f "$AFDO_DIR/kernel-$HASH.afdo"
 cp -f "$AFDO_DIR/kernel.afdo" "$AFDO_DIR/kernel-$HASH.afdo"

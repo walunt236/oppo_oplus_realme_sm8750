@@ -27,7 +27,9 @@ else
 fi
 TOOL_CACHE="$HOME/.cache_patches/ak3tools"
 mkdir -p "$TOOL_CACHE"
-MAGISK_TAG=$(curl -fsSL --retry 2 --connect-timeout 10 --max-time 20 -H "Authorization: token ${GH_TOKEN:-}" "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" 2>/dev/null | grep -oE '"tag_name": *"[^"]+"' | head -1 | cut -d'"' -f4 || true)
+MAGISK_AUTH=()
+[ -n "${GH_TOKEN:-}" ] && MAGISK_AUTH=(-H "Authorization: token $GH_TOKEN")
+MAGISK_TAG=$(curl -fsSL --retry 2 --connect-timeout 10 --max-time 20 "${MAGISK_AUTH[@]}" "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" 2>/dev/null | grep -oE '"tag_name": *"[^"]+"' | head -1 | cut -d'"' -f4 || true)
 MAGISK_TAG=${MAGISK_TAG:-v30.7}
 if [ ! -s "$TOOL_CACHE/magisk-$MAGISK_TAG.apk" ]; then
   curl -fSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time 180 -o "$TOOL_CACHE/magisk-$MAGISK_TAG.apk" "https://github.com/topjohnwu/Magisk/releases/download/$MAGISK_TAG/Magisk-$MAGISK_TAG.apk" 2>/dev/null || warn "Magisk 下载失败，回退内置工具"
@@ -86,10 +88,12 @@ Droidspaces: $DROIDSPACES_ENABLE
 ADIOS: ${ADIOS_ENABLE:-true}
 Sched: ${SCHED_ENABLE:-true}
 F2FS: ${F2FS_ENABLE:-true}
-BORE: ${BORE_ENABLE:-false}
-Re-Kernel: $REKERNEL_ENABLE
-BBG: $BASEBAND_GUARD
-RCU_NOCB: $RCU_NOCB_ENABLE
+BORE: ${BORE_ENABLE:-true}
+MEMCOMP: ${MEMCOMP_ENABLE:-false} (${MEMCOMP_COMPRESSOR:-zstd})
+AutoFDO: ${AFDO_MODE:-off}
+Re-Kernel: ${REKERNEL_ENABLE:-false}
+BBG: ${BASEBAND_GUARD:-false}
+RCU_NOCB: ${RCU_NOCB_ENABLE:-true}
 O3: ${O3_SELECTIVE:-true}
 EOF
 
@@ -120,7 +124,6 @@ fi
 
 # 本地工作区清理
 info "清理编译产出和临时文件..."
-rm -rf "$GITHUB_WORKSPACE/kernel_workspace/vendor_modules/out"
 rm -f /tmp/*.patch
 ccache -c
 info "ccache 已裁剪至上限"

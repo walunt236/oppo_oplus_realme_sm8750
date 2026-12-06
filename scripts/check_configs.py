@@ -15,8 +15,9 @@ import re
 import sys
 from pathlib import Path
 
-ASSIGN = re.compile(r"^(CONFIG_[A-Z0-9_]+)=(.*)$")
+ASSIGN = re.compile(r"^(CONFIG_[A-Z0-9_]+)=(.+)$")
 NOT_SET = re.compile(r"^# (CONFIG_[A-Z0-9_]+) is not set$")
+MAYBE_CONFIG_COMMENT = re.compile(r"^#\s*CONFIG_[A-Z0-9_]+\b")
 
 
 def parse_line(text):
@@ -26,9 +27,19 @@ def parse_line(text):
         return None
     if s.startswith("#"):
         m = NOT_SET.match(s)
-        return (m.group(1), "n") if m else None
+        if m:
+            return (m.group(1), "n")
+        if MAYBE_CONFIG_COMMENT.match(s):
+            return ("__BAD__", s)
+        return None
     m = ASSIGN.match(s)
-    return (m.group(1), m.group(2)) if m else ("__BAD__", s)
+    if not m:
+        return ("__BAD__", s)
+    val = m.group(2)
+    # 拒绝行尾附带注释（如 CONFIG_X=y # note）；带引号的字符串值除外
+    if not (val.startswith('"') and val.endswith('"')) and ("#" in val or " " in val):
+        return ("__BAD__", s)
+    return (m.group(1), val)
 
 
 def main():

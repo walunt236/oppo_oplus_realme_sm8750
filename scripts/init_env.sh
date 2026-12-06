@@ -5,9 +5,6 @@ source "$(dirname "$0")/common.sh"
 export GIT_TERMINAL_PROMPT=0
 
 echo "=== 内核构建关键状态日志汇总 ===" > "$LOG_FILE"
-info "清理可能残留的后台进程"
-pkill -9 -f "kernel_workspace" || true
-sleep 1
 info "修复Git大小写敏感"
 git config core.ignorecase false || true
 info "仓库：$GITHUB_REPOSITORY"
@@ -71,36 +68,14 @@ else
   rm -rf common
   info "首次克隆 OEM 内核源码仓库..."
   retry "OEM 克隆" 3 5 glr clone --depth=1 \
-     $OEM_URL \
+    "$OEM_URL" \
     -b "$OEM_BRANCH" \
     common || die "OEM 克隆 3 次均失败，中止构建"
-fi
-
-if [ -d "vendor_modules/.git" ]; then
-  info "vendor_modules 已存在，仅更新（后台并行）..."
-  ( cd vendor_modules && {
-      retry "vendor_modules fetch" 3 5 glr fetch --depth=1 origin "$OEM_BRANCH" || exit 1
-      git reset --hard FETCH_HEAD
-      git clean -fd -e /out/
-    }
-  ) &
-  VENDOR_PID=$!
-else
-  rm -rf vendor_modules
-  info "首次克隆设备树与私有驱动仓库（后台并行）..."
-  ( retry "vendor_modules 克隆" 3 5 glr clone --depth=1 \
-      "$OEM_VENDOR_REPO" \
-      -b "$OEM_BRANCH" \
-      vendor_modules || exit 1
-  ) &
-  VENDOR_PID=$!
 fi
 
 cd common
 git config user.email "github-actions[bot]@users.noreply.github.com"
 git config user.name "github-actions[bot]"
-
-wait $VENDOR_PID || { error "vendor_modules 拉取失败，中止构建"; exit 1; }
 
 # 骁龙(QCOM)上游合并：以 OnePlus BSP 基线 tag 为基点，三方合并到最新骁龙 tag
 # 基线 tag 不写死：从一加提交信息里的 Based on QCOM release TAG 自动解析
@@ -126,7 +101,7 @@ else
   QCOM_LATEST_TAG=${QCOM_LATEST_TAG:-$QCOM_BASE_TAG}
   info "骁龙上游: 基线 $QCOM_BASE_TAG -> 目标 $QCOM_LATEST_TAG"
   echo "QCOM_LATEST_TAG=$QCOM_LATEST_TAG" >> "$GITHUB_ENV"
-echo "QCOM_SERIES=$QCOM_SERIES" >> "$GITHUB_ENV"
+  echo "QCOM_SERIES=$QCOM_SERIES" >> "$GITHUB_ENV"
 
   if [[ "$QCOM_LATEST_TAG" == "$QCOM_BASE_TAG" ]]; then
     info "骁龙上游无新版本，跳过合并"
@@ -139,12 +114,15 @@ echo "QCOM_SERIES=$QCOM_SERIES" >> "$GITHUB_ENV"
     done
 
     info "生成骁龙补丁: $QCOM_BASE_TAG -> $QCOM_LATEST_TAG"
-    git diff --binary "refs/qcom/$QCOM_BASE_TAG" "refs/qcom/$QCOM_LATEST_TAG" > /tmp/qcom_upstream.patch 2>/dev/null || true
+    git diff --binary "refs/qcom/$QCOM_BASE_TAG" "refs/qcom/$QCOM_LATEST_TAG" > /tmp/qcom_upstream.patch \
+      || die "骁龙上游 diff 生成失败（可能缺失 partial-clone blob）"
+    [ -s /tmp/qcom_upstream.patch ] || die "骁龙上游 diff 为空（$QCOM_BASE_TAG -> $QCOM_LATEST_TAG），中止构建"
     info "骁龙补丁规模: $(wc -l < /tmp/qcom_upstream.patch) 行"
 
     QCOM_CONFLICT_DIR="${OUT_DIR:-$HOME/share/out}/qcom_conflicts"
     mkdir -p "$QCOM_CONFLICT_DIR"
     : > "$QCOM_CONFLICT_DIR/conflicts.txt"
+    : > "$QCOM_CONFLICT_DIR/3way_conflicts.txt"
 
     if git apply -3 /tmp/qcom_upstream.patch > /tmp/qcom_apply.log 2>&1; then
       info "骁龙上游合并完成: $(grep -c '^Applied patch' /tmp/qcom_apply.log) 个文件干净应用"
@@ -180,6 +158,7 @@ echo "QCOM_SERIES=$QCOM_SERIES" >> "$GITHUB_ENV"
         QCOM_3WAY_NG=$((QCOM_3WAY_NG + 1))
       fi
     done < /tmp/qcom_3way.list
+    rm -f /tmp/q_base /tmp/q_theirs /tmp/q_ours /tmp/q_merged /tmp/qcom_3way.list /tmp/qcom_apply.log
     info "逐文件三方合并: ${QCOM_3WAY_OK} 个成功，${QCOM_3WAY_NG} 个冲突（已采用骁龙版本）"
 
     # 调度子系统整体对齐上游：三方合并可能产生「新头文件 + 旧实现」的混合体
@@ -205,17 +184,19 @@ OEM_EXTRAVERSION=${OEM_EXTRAVERSION// /}
 
 echo "KERNEL_VERSION=${OEM_VERSION}.${OEM_PATCHLEVEL}" >> "$GITHUB_ENV"
 echo "SUB_VERSION=${OEM_SUBLEVEL}${OEM_EXTRAVERSION}" >> "$GITHUB_ENV"
-echo "CCACHE_KEY=ccache-ecsv3-${OEM_VERSION}.${OEM_PATCHLEVEL}" >> "$GITHUB_ENV"
-OEM_ANDROID_MAJOR=$(echo "$OEM_BRANCH" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 | cut -d. -f1)
+OEM_ANDROID_MAJOR=$(echo "$OEM_BRANCH" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 | cut -d. -f1 || true)
 echo "ANDROID_VERSION=android${OEM_ANDROID_MAJOR:-16}" >> "$GITHUB_ENV"
 
 KERNEL_VERSION_FULL="${OEM_VERSION}.${OEM_PATCHLEVEL}.${OEM_SUBLEVEL}${OEM_EXTRAVERSION}"
 echo "KERNEL_VERSION_FULL=$KERNEL_VERSION_FULL" >> "$GITHUB_ENV"
 
-if [[ -n "$KERNEL_SUFFIX_INPUT" ]]; then
+if [[ -n "${KERNEL_SUFFIX_INPUT:-}" ]]; then
   KERNEL_SUFFIX="$KERNEL_SUFFIX_INPUT"
 else
   KERNEL_SUFFIX="${KERNEL_SUFFIX_DEFAULT}"
+fi
+if [[ ! "$KERNEL_SUFFIX" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  die "kernel_suffix 含非法字符（仅允许字母/数字/._-）：$KERNEL_SUFFIX"
 fi
 
 echo "KERNEL_SUFFIX=$KERNEL_SUFFIX" >> "$GITHUB_ENV"
@@ -234,24 +215,26 @@ CLANG_TGZ="clang-${CLANG_RELEASE}.tar.gz"
 
 if [ ! -d "$TC_DIR/bin" ]; then
   info "检测到工具链未缓存或版本变化（$CLANG_DIR_NAME），开始下载..."
-  rm -rf "$TC_DIR"
-  mkdir -p "$TC_DIR"
+  rm -rf "$TC_DIR" "${TC_DIR}.tmp"
+  mkdir -p "${TC_DIR}.tmp"
   rm -f clang*.tar.gz*  # 清 aria2c 中断分片（曾累积 4.7G 残留）
   aria2c -s16 -x16 -k1M "$CLANG_URL" -o "$CLANG_TGZ" || die "工具链下载失败（$CLANG_DIR_NAME）"
-  tar -xzf "$CLANG_TGZ" -C "$TC_DIR" && rm -f "$CLANG_TGZ"
+  tar -xzf "$CLANG_TGZ" -C "${TC_DIR}.tmp" && rm -f "$CLANG_TGZ"
+  mv "${TC_DIR}.tmp" "$TC_DIR"
 else
   info "[秒过] 工具链已存在本地缓存（$CLANG_DIR_NAME），直接复用！"
 fi
 
 if [ ! -d "$BT_DIR/build-tools/bin" ]; then
   info "检测到 build-tools 未缓存或布局不符，从 Android 官方源下载..."
-  rm -rf "$BT_DIR"
-  mkdir -p "$BT_DIR/build-tools"
+  rm -rf "$BT_DIR" "${BT_DIR}.tmp"
+  mkdir -p "${BT_DIR}.tmp/build-tools"
   rm -f build-tools*.tar.gz*  # 清 aria2c 中断分片（曾累积 18G 残留）
   aria2c -s16 -x16 -k1M \
     "https://android.googlesource.com/platform/prebuilts/build-tools/+archive/refs/heads/main/linux-x86.tar.gz" \
     -o build-tools.tar.gz || die "build-tools 下载失败"
-  tar -xzf build-tools.tar.gz -C "$BT_DIR/build-tools" && rm -f build-tools.tar.gz
+  tar -xzf build-tools.tar.gz -C "${BT_DIR}.tmp/build-tools" && rm -f build-tools.tar.gz
+  mv "${BT_DIR}.tmp" "$BT_DIR"
 else
   info "[秒过] build-tools 工具链已存在本地缓存，直接复用！"
 fi
@@ -262,5 +245,4 @@ rm -f "$BT_DIR/build-tools/bin/bison"
 rm -f common/android/abi_gki_protected_exports_* || true
 sed -i 's/protected_modules = \[.*\]/protected_modules = []/' common/modules.bzl || true
 sed -i 's/ -dirty//g' common/scripts/setlocalversion
-sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' common/scripts/setlocalversion
 info "源码及工具链初始化完成"

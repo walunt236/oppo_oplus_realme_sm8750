@@ -31,11 +31,8 @@ bash "$GITHUB_WORKSPACE/scripts/features/lz4zstd.sh"
 # lz4kd
 bash "$GITHUB_WORKSPACE/scripts/features/lz4kd.sh"
 
-# HMBIRD 内存/IO 补丁（模块化；Overwriter/Defconfig/11 个固化补丁/mm_* 随块搬迁）
+# HMBIRD 内存/IO 补丁（模块化；Overwriter/Defconfig/固化补丁/mm_* 随块搬迁）
 bash "$GITHUB_WORKSPACE/scripts/features/hmbird.sh"
-
-# 收尾（模块化；Unicode/lz4 CFLAGS/dma-buf/reject 汇总随块搬迁）
-bash "$GITHUB_WORKSPACE/scripts/features/finalize.sh"
 
 # Droidspaces
 bash "$GITHUB_WORKSPACE/scripts/features/droidspaces.sh"
@@ -66,7 +63,7 @@ bash "$GITHUB_WORKSPACE/scripts/features/libbpf.sh"
 
 touch /tmp/sync_failed.list "$PENDING_SYNC"
 sort -u "$PENDING_SYNC" /tmp/sync_failed.list -o "$PENDING_SYNC"
-# BORE（默认关闭，BORE_ENABLE=true 才应用）
+# BORE（默认启用，BORE_ENABLE=true 时应用）
 bash "$GITHUB_WORKSPACE/scripts/features/bore.sh"
 
 # WildKernels 额外小补丁（默认启用）
@@ -76,3 +73,6 @@ bash "$GITHUB_WORKSPACE/scripts/features/wild_extra.sh"
 bash "$GITHUB_WORKSPACE/scripts/features/memcomp.sh"
 # mTHP compaction_capture (OpenCloudOS PR 1218)
 bash "$GITHUB_WORKSPACE/scripts/features/mthp.sh"
+
+# 收尾：Unicode 防检测补丁 + 全量 reject 统计与清理（必须放在所有特性模块之后）
+bash "$GITHUB_WORKSPACE/scripts/features/finalize.sh"

@@ -30,33 +30,13 @@ NO_MAGISK_CHECK=1;
 # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
 . tools/ak3-core.sh;
 
-# boot install（一加13：split_boot 适配，无 ramdisk 时直接 flash）
+# boot install（一加13：仅替换内核镜像，直接 flash_boot 原样保留 ramdisk 与 Magisk/KSU 元数据）
+chmod -R 755 "$AKHOME/tools"
 split_boot
-if [ -f "split_img/ramdisk.cpio" ]; then
-    unpack_ramdisk
-    write_boot
-else
-    flash_boot
-fi
+flash_boot
 ## end boot install
 
 ui_print "内核构建者: walunt236"
-# Resolving occasional file system I/O latency issues which may cause binary execution exceptions
 sync
-sleep 0.5
-chmod -R 755 $AKHOME/tools
 
-if [ -f "$AKHOME/zram.zip" ]; then
-    MODULE_PATH="$AKHOME/zram.zip"
-    KSUD_PATH="/data/adb/ksud"
-    if [ -f "$KSUD_PATH" ]; then
-        ui_print "Installing zram Module..."
-        /data/adb/ksud module install "$MODULE_PATH"
-        ui_print "Installation Complete!"
-    else
-        ui_print "KSUD Not Found, skipping installation..."
-    fi
-else
-    ui_print "ZRAM module Not Found, skipping ZRAM module installation..."
-fi
 

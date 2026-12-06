@@ -4,6 +4,7 @@ set -euo pipefail
 # 参数集中定义（唯一来源）；用 BASH_SOURCE 保证被 source 时路径正确
 . "$(dirname "${BASH_SOURCE[0]}")/build.env"
 
+GITHUB_WORKSPACE="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 LOG_FILE="${LOG_FILE:-$GITHUB_WORKSPACE/build_summary.log}"
 
 info() { echo "[INFO] $*" | tee -a "$LOG_FILE"; }
@@ -24,15 +25,6 @@ glr() {
   else
     warn "glr 直连失败（未配置 PROXY_URL，不再重试）: $(printf '%s\n' "$out" | grep -iE 'fatal|error|timed out|Could not' | tail -1)"
     return 1
-  fi
-}
-
-gproxy() {
-  if [ -n "${PROXY_URL:-}" ]; then
-    git -c http.proxy="$PROXY_URL" -c https.proxy="$PROXY_URL" -c http.version=HTTP/1.1 \
-        -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 "$@"
-  else
-    git "$@"
   fi
 }
 
@@ -73,7 +65,9 @@ retry() {
 
 fetch_gh_file() {
   local repo="$1" path="$2" ref="$3" out="$4"
-  curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --max-time 60 -H "Authorization: token ${GH_TOKEN:-}" \
+  local auth=()
+  [ -n "${GH_TOKEN:-}" ] && auth=(-H "Authorization: token $GH_TOKEN")
+  curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --max-time 60 "${auth[@]}" \
     "https://api.github.com/repos/$repo/contents/$path?ref=$ref" |
     python3 -c 'import sys,json,base64; c=json.load(sys.stdin); open(sys.argv[1],"wb").write(base64.b64decode(c["content"]))' "$out"
 }
@@ -107,12 +101,13 @@ apply_patch_file() {
   fi
   cp "$GITHUB_WORKSPACE/$src" "$out"
   log=$(mktemp)
-  if ( cd ./common && patch -p1 -F 3 < "$out" > "$log" 2>&1 ); then
+  if ( cd ./common && patch -p1 -N -t -F 3 < "$out" > "$log" 2>&1 ); then
     info "$label 应用成功"
-  elif grep -qE "previously applied|Skipping patch" "$log"; then
+  elif ! grep -q "FAILED" "$log" && grep -qE "previously applied|Skipping patch" "$log"; then
     warn "$label 已由上游补丁覆盖，跳过（视为成功）"
   elif [[ "$mode" == "strict" ]]; then
     grep -E "FAILED|Hunk" "$log" | head -5 || true
+    rm -f "$log"
     die "$label 应用失败，中止构建"
   else
     warn "$label 应用失败，继续..."

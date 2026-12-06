@@ -17,17 +17,21 @@ info "AutoFDO 状态: ENABLE=${AFDO_ENABLE:-false} GENERATE=${AFDO_GENERATE:-fal
 
 # 增量编译 mtime 钳制
 cd "$GITHUB_WORKSPACE/kernel_workspace/common"
-# 指纹必须包含文件内容：git status 只给路径，改同一批文件的内容会被漏掉，
-# 导致增量构建复用旧 .o（实测：zram 调优改动未进内核）
-# memcomp overlay 解包出的 mm/memcomp.c 是未跟踪文件，git status 只给路径、git diff 不含内容，
-# 只改包内代码时指纹不会变化 -> 会复用旧 .o。这里把 overlay 包的 md5 与构建脚本自身的 md5
-# 一并纳入指纹，保证改补丁/改编译参数都会触发全量。
+# 指纹必须覆盖所有影响产物内容的输入：OEM HEAD、tracked diff、未跟踪补丁文件内容、
+# 工具链目录、AutoFDO profile 哈希、关键开关与构建脚本自身。
 PATCH_HASH=$( { \
+  git rev-parse HEAD 2>/dev/null || true; \
   git status --porcelain 2>/dev/null; \
   git diff 2>/dev/null; \
-  printf '%s|%s|%s|%s\n' "${O3_SELECTIVE:-true}" "${AFDO_MODE:-off}" "${MEMCOMP_ENABLE:-false}" "${MEMCOMP_COMPRESSOR:-zstd}"; \
+  printf '%s|%s|%s|%s|%s|%s|%s\n' \
+    "${CLANG_DIR_NAME:-}" "${KSU_TYPE:-}" "${KSUVER:-}" \
+    "${O3_SELECTIVE:-true}" "${AFDO_MODE:-off}" "${MEMCOMP_ENABLE:-false}" "${MEMCOMP_COMPRESSOR:-zstd}"; \
+  if [ "$AFDO_PROFILE_VALID" -eq 1 ] && [ -f "${AFDO_PROFILE:-}" ]; then md5sum "$AFDO_PROFILE"; fi; \
   if [ -f "$GITHUB_WORKSPACE/other_patch/memcomp/memcomp-overlay.tar.gz" ]; then md5sum "$GITHUB_WORKSPACE/other_patch/memcomp/memcomp-overlay.tar.gz"; fi; \
-  md5sum "$GITHUB_WORKSPACE/scripts/build_kernel.sh"; \
+  md5sum "$GITHUB_WORKSPACE/scripts/build.env" "$GITHUB_WORKSPACE/scripts/build_kernel.sh"; \
+  git ls-files --others --exclude-standard -z 2>/dev/null \
+    | grep -zv '^out/' \
+    | while IFS= read -r -d '' f; do [ -f "$f" ] && md5sum "$f"; done; \
 } | md5sum | cut -d' ' -f1 || true )
 echo "PATCH_HASH=$PATCH_HASH" >> "$GITHUB_ENV"
 STORED=$(cut -d'|' -f1 "$HOME/.cache_patches/build_state" 2>/dev/null || true)
@@ -57,10 +61,11 @@ assert_config() {
 
 load_toolchain_env
 
-if [[ "$CLEAN_BUILD" == "true" ]]; then
+if [[ "${CLEAN_BUILD:-false}" == "true" ]]; then
   info "clean_build 开启，删除 out/ 执行全量重建..."
   rm -rf out
 fi
+rm -f out/build_config.txt
 
 make_defconfig() {
   make -j${BUILD_JOBS} LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" LD="ld.lld" HOSTLD=ld.lld O=out gki_defconfig
@@ -135,86 +140,74 @@ assert_config CONFIG_IOMMU_DEFAULT_DMA_LAZY "IOMMU 延迟刷新模式 (DMA_LAZY)
 grep -q '^CONFIG_TASK_IO_ACCOUNTING=y' out/.config || die "ABI 保护：CONFIG_TASK_IO_ACCOUNTING 被关闭，会破坏 task_struct 布局"
 grep -q '^CONFIG_TASK_XACCT=y' out/.config || die "ABI 保护：CONFIG_TASK_XACCT 被关闭，会破坏 task_struct 布局"
 
-if [[ "$DIAGNOSIS" == "true" ]]; then
-  info "诊断模式开启，已导出 build_config.txt"
+if [[ "${DIAGNOSIS:-false}" == "true" ]]; then
   cp out/.config out/build_config.txt
-fi
-
-# 选择性 -O3
-if [[ "$O3_SELECTIVE" == "true" ]]; then
-  cd "$GITHUB_WORKSPACE/kernel_workspace/common"
-  for TARGET_DIR in lib crypto; do
-    if [ -d "$TARGET_DIR" ] && ! grep -q 'polly-vectorizer=stripmine' "$TARGET_DIR/Makefile"; then
-      echo 'subdir-ccflags-y += -O3 -mllvm -polly -mllvm -polly-vectorizer=stripmine' >> $TARGET_DIR/Makefile
-    fi
-  done
-  info "选择性O3与Polly配置完成"
-fi
-
-# memcomp 核心热路径局部 -O3（不开 Polly）
-if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]] && [ -f mm/Makefile ] && ! grep -q 'CFLAGS_memcomp.o += -O3' mm/Makefile; then
-  echo 'CFLAGS_memcomp.o += -O3' >> mm/Makefile
-  info "memcomp 核心热路径已启用局部 -O3（不含 Polly）"
-fi
-
-# ADIOS 调度器热路径局部 -O3（不开 Polly）
-if [[ "${ADIOS_ENABLE:-true}" == "true" ]] && [ -f block/Makefile ] && ! grep -q 'CFLAGS_adios.o += -O3' block/Makefile; then
-  echo 'CFLAGS_adios.o += -O3' >> block/Makefile
-  info "ADIOS 调度器已启用局部 -O3（不含 Polly）"
-fi
-
-# BORE 调度器热路径局部 -O3（不开 Polly）
-if [[ "${BORE_ENABLE:-true}" == "true" ]] && [ -f kernel/sched/Makefile ] && ! grep -q 'CFLAGS_bore.o += -O3' kernel/sched/Makefile; then
-  echo 'CFLAGS_bore.o += -O3' >> kernel/sched/Makefile
-  info "BORE 调度器已启用局部 -O3（不含 Polly）"
-fi
-
-# Android binder 热路径局部 -O3（不开 Polly）
-if [ -f drivers/android/Makefile ] && ! grep -q 'CFLAGS_binder.o += -O3' drivers/android/Makefile; then
-  {
-    echo 'CFLAGS_binder.o += -O3'
-    echo 'CFLAGS_binder_alloc.o += -O3'
-  } >> drivers/android/Makefile
-  info "binder 热路径已启用局部 -O3（不含 Polly）"
-fi
-
-# 调度器核心 fair.c 局部 -O3（不开 Polly）
-if [ -f kernel/sched/Makefile ] && ! grep -q 'CFLAGS_fair.o += -O3' kernel/sched/Makefile; then
-  echo 'CFLAGS_fair.o += -O3' >> kernel/sched/Makefile
-  info "调度器 fair.c 已启用局部 -O3（不含 Polly）"
-fi
-
-# BBRv3 拥塞控制热路径局部 -O3（不开 Polly）
-if [[ "${BBR3_ENABLE:-true}" == "true" ]] && [ -f net/ipv4/Makefile ] && ! grep -q 'CFLAGS_tcp_bbr3.o += -O3' net/ipv4/Makefile; then
-  echo 'CFLAGS_tcp_bbr3.o += -O3' >> net/ipv4/Makefile
-  info "BBRv3 热路径已启用局部 -O3（不含 Polly）"
-fi
-
-# f2fs 核心热路径局部 -O3（不开 Polly）
-if [ -f fs/f2fs/Makefile ] && ! grep -q 'CFLAGS_data.o += -O3' fs/f2fs/Makefile; then
-  {
-    echo 'CFLAGS_data.o += -O3'
-    echo 'CFLAGS_node.o += -O3'
-    echo 'CFLAGS_file.o += -O3'
-    echo 'CFLAGS_compress.o += -O3'
-  } >> fs/f2fs/Makefile
-  info "f2fs 核心热路径已启用局部 -O3（不含 Polly）"
-fi
-
-# DMA-BUF 页池扩容
-cd "$GITHUB_WORKSPACE/kernel_workspace"
-SYS_HEAP=$(find common drivers -name "system_heap.c" 2>/dev/null | head -n 1 || true)
-if [ -n "$SYS_HEAP" ] && [ -f "$SYS_HEAP" ]; then
-  sed -i 's/static u32 max_pool_size = .*/static u32 max_pool_size = 65536;/g' "$SYS_HEAP" 2>/dev/null || true
-  info "DMA-BUF 页池扩容完成"
-fi
-
-# 编译完整内核镜像
-if [[ "$DIAGNOSIS" == "true" ]]; then
-  info "诊断模式：跳过内核编译"
+  info "诊断模式开启，已导出 build_config.txt，跳过内核编译"
   exit 0
 fi
 
+# 选择性 -O3（所有局部 -O3 均受 O3_SELECTIVE 控制，方便 -O2 纯净对照）
+if [[ "${O3_SELECTIVE:-true}" == "true" ]]; then
+  cd "$GITHUB_WORKSPACE/kernel_workspace/common"
+  for TARGET_DIR in lib crypto; do
+    if [ -d "$TARGET_DIR" ] && ! grep -q 'polly-vectorizer=stripmine' "$TARGET_DIR/Makefile"; then
+      echo 'subdir-ccflags-y += -O3 -mllvm -polly -mllvm -polly-vectorizer=stripmine' >> "$TARGET_DIR/Makefile"
+    fi
+  done
+  info "选择性O3与Polly配置完成"
+
+  # memcomp 核心热路径局部 -O3（不开 Polly）
+  if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]] && [ -f mm/Makefile ] && ! grep -q 'CFLAGS_memcomp.o += -O3' mm/Makefile; then
+    echo 'CFLAGS_memcomp.o += -O3' >> mm/Makefile
+    info "memcomp 核心热路径已启用局部 -O3（不含 Polly）"
+  fi
+
+  # ADIOS 调度器热路径局部 -O3（不开 Polly）
+  if [[ "${ADIOS_ENABLE:-true}" == "true" ]] && [ -f block/Makefile ] && ! grep -q 'CFLAGS_adios.o += -O3' block/Makefile; then
+    echo 'CFLAGS_adios.o += -O3' >> block/Makefile
+    info "ADIOS 调度器已启用局部 -O3（不含 Polly）"
+  fi
+
+  # BORE 调度器热路径局部 -O3（不开 Polly）
+  if [[ "${BORE_ENABLE:-true}" == "true" ]] && [ -f kernel/sched/Makefile ] && ! grep -q 'CFLAGS_bore.o += -O3' kernel/sched/Makefile; then
+    echo 'CFLAGS_bore.o += -O3' >> kernel/sched/Makefile
+    info "BORE 调度器已启用局部 -O3（不含 Polly）"
+  fi
+
+  # Android binder 热路径局部 -O3（不开 Polly）
+  if [ -f drivers/android/Makefile ] && ! grep -q 'CFLAGS_binder.o += -O3' drivers/android/Makefile; then
+    {
+      echo 'CFLAGS_binder.o += -O3'
+      echo 'CFLAGS_binder_alloc.o += -O3'
+    } >> drivers/android/Makefile
+    info "binder 热路径已启用局部 -O3（不含 Polly）"
+  fi
+
+  # 调度器核心 fair.c 局部 -O3（不开 Polly）
+  if [ -f kernel/sched/Makefile ] && ! grep -q 'CFLAGS_fair.o += -O3' kernel/sched/Makefile; then
+    echo 'CFLAGS_fair.o += -O3' >> kernel/sched/Makefile
+    info "调度器 fair.c 已启用局部 -O3（不含 Polly）"
+  fi
+
+  # BBRv3 拥塞控制热路径局部 -O3（不开 Polly）
+  if [[ "${BBR3_ENABLE:-true}" == "true" ]] && [ -f net/ipv4/Makefile ] && ! grep -q 'CFLAGS_tcp_bbr3.o += -O3' net/ipv4/Makefile; then
+    echo 'CFLAGS_tcp_bbr3.o += -O3' >> net/ipv4/Makefile
+    info "BBRv3 热路径已启用局部 -O3（不含 Polly）"
+  fi
+
+  # f2fs 核心热路径局部 -O3（不开 Polly）
+  if [ -f fs/f2fs/Makefile ] && ! grep -q 'CFLAGS_data.o += -O3' fs/f2fs/Makefile; then
+    {
+      echo 'CFLAGS_data.o += -O3'
+      echo 'CFLAGS_node.o += -O3'
+      echo 'CFLAGS_file.o += -O3'
+      echo 'CFLAGS_compress.o += -O3'
+    } >> fs/f2fs/Makefile
+    info "f2fs 核心热路径已启用局部 -O3（不含 Polly）"
+  fi
+fi
+
+# 编译完整内核镜像
 cd "$GITHUB_WORKSPACE"
 
 load_toolchain_env
@@ -283,30 +276,11 @@ info "ThinLTO 链接期参数（LTO_LD_FLAGS）：${LTO_LD_FLAGS:-（无）}"
 # 按工具链版本隔离 ThinLTO 缓存：换 Clang 时旧 bitcode 缓存不参与复用，避免混用
 THINLTO_CACHE="$HOME/.thinlto-cache/${CLANG_DIR_NAME:?}"
 mkdir -p "$THINLTO_CACHE"
-export THINLTO_CACHE
+export THINLTO_CACHE BUILD_JOBS
 cat << 'EOF' > ld-wrapper
 #!/bin/sh
-ORDER=""
-OUT=""
-APPLY_ORDER=0
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "o" ]; then OUT="$a"; prev=""; continue; fi
-  case "$a" in
-    -o) prev=o;;
-    -r|--relocatable) APPLY_ORDER=0;;
-  esac
-done
-# 只给最终 vmlinux 链接套排序表；.tmp_vmlinux.btf / kallsyms1/2 等中间链接
-# 只含部分符号，套完整排序表会重复报 no such symbol
-case "$OUT" in
-  vmlinux) APPLY_ORDER=1;;
-  *) APPLY_ORDER=0;;
-esac
-if [ "$APPLY_ORDER" = 1 ] && [ -n "${HOTFILE:-}" ] && [ -s "${HOTFILE:-}" ]; then
-  ORDER="--symbol-ordering-file=$HOTFILE"
-fi
-exec ld.lld --thinlto-cache-dir="${THINLTO_CACHE:?}" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="$(nproc --all)" $ORDER ${MLGO_LD_FLAG:+$MLGO_LD_FLAG} ${LTO_LD_FLAGS:-} "$@"
+# shellcheck disable=SC2086
+exec ld.lld --thinlto-cache-dir="${THINLTO_CACHE:?}" --thinlto-cache-policy=cache_size_bytes=4g --thinlto-jobs="${BUILD_JOBS:-12}" ${MLGO_LD_FLAG:+$MLGO_LD_FLAG} ${LTO_LD_FLAGS:-} "$@"
 EOF
 chmod +x ld-wrapper
 
@@ -325,7 +299,7 @@ KCFLAGS_EXTRA+=" -mllvm -unroll-threshold=300 -mllvm -enable-loop-distribute"
 KCFLAGS_EXTRA+=" -mllvm -partial-unrolling-threshold=16"
 # 编译期实验批（能力检测，不支持则跳过）
 for FLAG in "-mllvm -misched-postra=true" "-mllvm -align-all-nofallthru-blocks=5" "-mllvm -enable-constraint-elimination"; do
-  if echo 'int f(int x){return x+1;}' | clang -x c - $FLAG -c -o /dev/null >/dev/null 2>&1; then
+  if echo 'int f(int x){return x+1;}' | clang --target=aarch64-linux-gnu -x c - $FLAG -c -o /dev/null >/dev/null 2>&1; then
     KCFLAGS_EXTRA+=" $FLAG"
     info "编译期：启用 $FLAG"
   else
@@ -340,29 +314,9 @@ KCFLAGS_EXTRA+=" -mllvm -enable-ext-tsp-block-placement=1"
 # 其符号真实存在，SUSFS 的 exec.c 钩子可以直接链接。
 
 info "核心编译器版本检查："
-clang --version | head -n 1
+clang --version | sed -n '1p'
 info "链接器版本检查："
 ld.lld --version
-
-# AutoFDO profile 新鲜度检测
-if [ "$AFDO_PROFILE_VALID" -eq 1 ] && [ -n "${AFDO_VMLINUX:-}" ] && [ -f "$AFDO_VMLINUX" ]; then
-  PROFDATA="$HOME/.toolchains/${CLANG_DIR_NAME}/bin/llvm-profdata"
-  NM="$HOME/.toolchains/${CLANG_DIR_NAME}/bin/llvm-nm"
-  # 去掉 ThinLTO/Clang 内部后缀（.llvm.<hash>），否则与 vmlinux 符号表对不上
-  "$PROFDATA" show -sample "$AFDO_PROFILE" 2>/dev/null | grep '^Function: ' | awk '{print $2}' | sed -E 's/:.*$//; s/\.llvm\.[0-9]+$//' | LC_ALL=C sort -u > /tmp/afdo_funcs.txt || true
-  "$NM" --defined-only "$AFDO_VMLINUX" 2>/dev/null | awk '$2 ~ /^[tT]$/ {print $3}' | sed -E 's/\.llvm\.[0-9]+$//' | LC_ALL=C sort -u > /tmp/vmlinux_funcs.txt || true
-  MATCH=$(LC_ALL=C comm -12 /tmp/afdo_funcs.txt /tmp/vmlinux_funcs.txt | wc -l || true)
-  TOTAL=$(wc -l < /tmp/afdo_funcs.txt)
-  if [ "$TOTAL" -gt 0 ]; then
-    RATE=$(awk -v m="$MATCH" -v t="$TOTAL" 'BEGIN{printf "%.1f", m*100/t}')
-    info "AutoFDO profile 符号匹配率: $RATE% ($MATCH/$TOTAL)"
-    if awk -v r="$RATE" 'BEGIN{exit !(r < 50)}'; then
-      warn "profile 匹配率 <50%——内核已演进，建议重新采样重建 profile"
-    fi
-  fi
-elif [ "$AFDO_PROFILE_VALID" -eq 1 ]; then
-  warn "AutoFDO 新鲜度防线未启用（AFDO_VMLINUX 未配置或文件不存在）"
-fi
 
 # AFDO 链接期符号排序已移除：6.6/QCOM 树上最终 vmlinux 链接不稳定，
 # 保留 AutoFDO 编译期 profile 优化；链接期排序收益很小，不值得冒构建失败风险。
@@ -411,21 +365,21 @@ else
   echo "  ✓ Polly（-mllvm -polly -polly-vectorizer=stripmine）" | tee -a "$LOG_FILE"
 fi
 info "优化 pass 实际生效验证（工具链 -Rpass 官方日志）:"
-if printf '%s\n' 'static int g(int x){return x*3;} int f(int x){return g(x)+1;}' | clang -x c - -S -o /dev/null -O3 -mllvm -inline-threshold=300 -Rpass=inline > /tmp/inline_check.log 2>&1 && grep -q "inlined into" /tmp/inline_check.log; then
+if printf '%s\n' 'static int g(int x){return x*3;} int f(int x){return g(x)+1;}' | clang --target=aarch64-linux-gnu -x c - -S -o /dev/null -O3 -mllvm -inline-threshold=300 -Rpass=inline > /tmp/inline_check.log 2>&1 && grep -q "inlined into" /tmp/inline_check.log; then
   echo "  ✓ inline 实际生效（-Rpass=inline: 函数已内联，threshold 参数生效）" | tee -a "$LOG_FILE"
 else
   echo "  ✗ inline 未生效！" | tee -a "$LOG_FILE"
 fi
-if printf '%s\n' 'int f(int *a, int n){int s=0; for(int i=0;i<n;i++) s+=a[i]; return s;}' | clang -x c - -S -o /dev/null -O3 -Rpass=loop-vectorize > /tmp/vec_check.log 2>&1 && grep -q "vectorized loop" /tmp/vec_check.log; then
+if printf '%s\n' 'int f(int *a, int n){int s=0; for(int i=0;i<n;i++) s+=a[i]; return s;}' | clang --target=aarch64-linux-gnu -x c - -S -o /dev/null -O3 -Rpass=loop-vectorize > /tmp/vec_check.log 2>&1 && grep -q "vectorized loop" /tmp/vec_check.log; then
   echo "  ✓ 循环向量化实际生效（-Rpass=loop-vectorize: 已向量化）" | tee -a "$LOG_FILE"
 else
   echo "  ✗ 循环向量化未生效！" | tee -a "$LOG_FILE"
 fi
 if [ "$AFDO_PROFILE_VALID" -eq 1 ]; then
-  if printf '%s\n' 'static int g(int x){return x*3;} int f(int x){return g(x)+1;}' | clang -x c - -S -o /dev/null -O3 -fprofile-sample-use="$AFDO_PROFILE" -Rpass=inline > /tmp/afdo_inline_check.log 2>&1 && grep -q "inlined into" /tmp/afdo_inline_check.log; then
-    echo "  ✓ AutoFDO profile 驱动 inline 生效（-Rpass=inline + 自采 profile）" | tee -a "$LOG_FILE"
+  if printf '%s\n' 'static int g(int x){return x*3;} int f(int x){return g(x)+1;}' | clang --target=aarch64-linux-gnu -x c - -S -o /dev/null -O3 -fprofile-sample-use="$AFDO_PROFILE" -Rpass=inline > /tmp/afdo_inline_check.log 2>&1 && grep -q "inlined into" /tmp/afdo_inline_check.log; then
+    echo "  ✓ AutoFDO profile 可解析且编译期加载正常" | tee -a "$LOG_FILE"
   else
-    echo "  ✗ AutoFDO profile 驱动未生效！" | tee -a "$LOG_FILE"
+    echo "  ✗ AutoFDO profile 加载失败！" | tee -a "$LOG_FILE"
     exit 1
   fi
 fi
@@ -459,6 +413,26 @@ if [ -f out/arch/arm64/boot/Image ]; then
   assert_ikcfg CONFIG_IOMMU_DEFAULT_DMA_LAZY
   grep -qF "CONFIG_LOCALVERSION=\"${LOCALVER:-}\"" <<< "$IKCFG_TEXT" || die "Image 内嵌 LOCALVERSION 与预期不符（期望 ${LOCALVER:-}），产物配置陈旧，中止"
   info "Image 内嵌配置校验通过"
+else
+  die "未生成 out/arch/arm64/boot/Image，中止"
+fi
+
+# AutoFDO profile 符号匹配率检测：对比本次新编出的 out/vmlinux（而非旧 vmlinux.latest）
+if [ "$AFDO_PROFILE_VALID" -eq 1 ] && [ -f out/vmlinux ]; then
+  PROFDATA="$HOME/.toolchains/${CLANG_DIR_NAME}/bin/llvm-profdata"
+  NM="$HOME/.toolchains/${CLANG_DIR_NAME}/bin/llvm-nm"
+  "$PROFDATA" show -sample "$AFDO_PROFILE" 2>/dev/null | grep '^Function: ' | awk '{print $2}' | sed -E 's/:.*$//; s/\.llvm\.[0-9]+$//' | LC_ALL=C sort -u > /tmp/afdo_funcs.txt || true
+  "$NM" --defined-only out/vmlinux 2>/dev/null | awk '$2 ~ /^[tT]$/ {print $3}' | sed -E 's/\.llvm\.[0-9]+$//' | LC_ALL=C sort -u > /tmp/vmlinux_funcs.txt || true
+  MATCH=$(LC_ALL=C comm -12 /tmp/afdo_funcs.txt /tmp/vmlinux_funcs.txt | wc -l || true)
+  TOTAL=$(wc -l < /tmp/afdo_funcs.txt)
+  rm -f /tmp/afdo_funcs.txt /tmp/vmlinux_funcs.txt
+  if [ "$TOTAL" -gt 0 ]; then
+    RATE=$(awk -v m="$MATCH" -v t="$TOTAL" 'BEGIN{printf "%.1f", m*100/t}')
+    info "AutoFDO profile 符号匹配率: $RATE% ($MATCH/$TOTAL)"
+    if awk -v r="$RATE" 'BEGIN{exit !(r < 50)}'; then
+      warn "profile 匹配率 <50%——内核已演进，建议重新采样重建 profile"
+    fi
+  fi
 fi
 
 if [ "$AFDO_GEN_ONLY" -eq 1 ]; then

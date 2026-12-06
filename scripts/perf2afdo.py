@@ -1,30 +1,44 @@
 #!/usr/bin/env python3
-"""simpleperf perf.data -> LLVM sample profile（函数级 + 行号级计数）
+"""simpleperf perf.data -> LLVM sample profile（函数级 + 相对行号偏移级计数）
 
 为什么不用 llvm-profgen：
     llvm-profgen 的 checkPerfScriptType() 只接受带 LBR 分支记录的样本，
     而 arm64 设备普遍没有 LBR（simpleperf `-b` 报 branch stack not supported），
     ETM 又需要 bootloader 开启。本脚本绕过该限制：直接解析 perf.data 的
-    调用栈叶子 IP，用 vmlinux 符号表 + DWARF 行号聚合出 AutoFDO 所需计数。
+    调用栈叶子 IP，用 vmlinux 符号表 + llvm-symbolizer JSON（--no-inlines）
+    计算函数相对行偏移（Line - StartLine）与 discriminator，聚合出规范的 AutoFDO profile。
 
 用法:
     perf2afdo.py <perf.data> [vmlinux] [输出文件]
 
 输出格式（LLVM sample profile 文本）:
-    func:总样本:总样本
-     行号: 样本数
+    func:总样本:入口样本
+     行偏移[.discriminator]: 样本数
 """
 import bisect
 import collections
 import glob
+import json
 import os
-import re
 import struct
 import subprocess
 import sys
 
 CTX_MASK = 0xFFFFFFFFFFFFFF00      # perf 调用栈上下文标记的上界
 KERN_SPAN = 0x40000000             # 内核文本地址窗口
+
+# <linux/perf_event.h> perf_event_sample_format 位定义
+PERF_SAMPLE_IP = 1 << 0            # 0x1
+PERF_SAMPLE_TID = 1 << 1           # 0x2
+PERF_SAMPLE_TIME = 1 << 2          # 0x4
+PERF_SAMPLE_ADDR = 1 << 3          # 0x8
+PERF_SAMPLE_READ = 1 << 4          # 0x10 (变长)
+PERF_SAMPLE_CALLCHAIN = 1 << 5     # 0x20
+PERF_SAMPLE_ID = 1 << 6            # 0x40
+PERF_SAMPLE_CPU = 1 << 7           # 0x80
+PERF_SAMPLE_PERIOD = 1 << 8        # 0x100
+PERF_SAMPLE_STREAM_ID = 1 << 9     # 0x200
+PERF_SAMPLE_IDENTIFIER = 1 << 16   # 0x10000
 
 
 def find_toolchain():
@@ -55,6 +69,43 @@ def load_symbols(nm, vmlinux):
     return syms, [s[0] for s in syms]
 
 
+def symbolize_addrs(symb, vmlinux, sorted_addrs):
+    """使用 --no-inlines --output-style=JSON 保证输入地址与结果严格 1:1 对齐。"""
+    if not sorted_addrs:
+        return {}
+    inp = "\n".join("0x%x" % a for a in sorted_addrs) + "\n"
+    res = subprocess.run(
+        [symb, "--no-inlines", "--output-style=JSON", "--obj=" + vmlinux],
+        input=inp,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    loc = {}
+    out_lines = [l for l in res.stdout.splitlines() if l.strip()]
+    if len(out_lines) != len(sorted_addrs):
+        print(
+            "[WARN] llvm-symbolizer 返回行数(%d)与地址数(%d)不一致，按最小长度对齐"
+            % (len(out_lines), len(sorted_addrs)),
+            file=sys.stderr,
+        )
+    for addr, raw in zip(sorted_addrs, out_lines):
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        sym_list = obj.get("Symbol") or []
+        if not sym_list:
+            continue
+        frame = sym_list[0]
+        line = int(frame.get("Line") or 0)
+        start_line = int(frame.get("StartLine") or 0)
+        disc = int(frame.get("Discriminator") or 0)
+        if line > 0 and start_line > 0 and line >= start_line:
+            loc[addr] = (line - start_line, disc)
+    return loc
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit("用法: perf2afdo.py <perf.data> [vmlinux] [输出文件]")
@@ -64,11 +115,17 @@ def main():
     tc = find_toolchain()
     nm, symb = os.path.join(tc, "llvm-nm"), os.path.join(tc, "llvm-symbolizer")
 
-    data = open(perf, "rb").read()
-    _magic, _hsize, _attr_size, attrs_off, _attrs_sz, data_off, _data_sz = struct.unpack_from("<7Q", data, 0)
+    with open(perf, "rb") as fp:
+        data = fp.read()
+    if len(data) < 56 or data[:8] != b"PERFILE2":
+        sys.exit("[ERROR] 非法 perf.data（缺少 PERFILE2 魔数）")
+
+    _magic, _hsize, _attr_size, attrs_off, _attrs_sz, data_off, data_sz = struct.unpack_from("<7Q", data, 0)
     _a_type, _a_size = struct.unpack_from("<II", data, attrs_off)
     _config, period, sample_type, _rf = struct.unpack_from("<4Q", data, attrs_off + 8)
     print("[INFO] 采样率=%d sample_type=0x%x" % (period, sample_type))
+    if sample_type & PERF_SAMPLE_READ:
+        sys.exit("[ERROR] 暂不支持带 PERF_SAMPLE_READ 变长字段的 perf.data")
 
     syms, addrs = load_symbols(nm, vmlinux)
     stext_link = next((a for a, s, n in syms if n == "_stext"), 0)
@@ -80,39 +137,66 @@ def main():
         if i < 0:
             return None
         a, s, n = syms[i]
-        return n if addr < a + max(s, 1) else (n if addr < a + 0x100000 else None)
+        if s > 0:
+            return n if addr < a + s else None
+        return n if addr < a + 0x100000 else None
 
     def u64(p):
         return struct.unpack_from("<Q", data, p)[0]
 
+    data_end = min(len(data), data_off + data_sz) if data_sz > 0 else len(data)
     off, runtime_base = data_off, None
     leaf_ips = collections.Counter()
     n_all = n_kern = 0
-    while off + 8 <= len(data):
+    while off + 8 <= data_end:
         t, _misc, sz = struct.unpack_from("<IHH", data, off)
-        if sz < 8 or off + sz > len(data):
+        if sz < 8 or off + sz > data_end:
             break
         if t == 1:  # PERF_RECORD_MMAP
-            addr = struct.unpack_from("<Q", data, off + 16)[0]
-            name = data[off + 40:off + sz].split(b"\x00")[0].decode("utf-8", "replace")
-            if "kernel.kallsyms" in name and runtime_base is None:
-                runtime_base = addr
+            if sz > 40:
+                addr = struct.unpack_from("<Q", data, off + 16)[0]
+                name = data[off + 40:off + sz].split(b"\x00")[0].decode("utf-8", "replace")
+                if "kernel.kallsyms" in name and runtime_base is None:
+                    runtime_base = addr
+        elif t == 10:  # PERF_RECORD_MMAP2
+            if sz > 72:
+                addr = struct.unpack_from("<Q", data, off + 16)[0]
+                name = data[off + 72:off + sz].split(b"\x00")[0].decode("utf-8", "replace")
+                if "kernel.kallsyms" in name and runtime_base is None:
+                    runtime_base = addr
         elif t == 9:  # PERF_RECORD_SAMPLE
             p = off + 8
-            sample_ip = u64(p); p += 8
-            if sample_type & 0x2: p += 8      # TID
-            if sample_type & 0x4: p += 8      # TIME
-            if sample_type & 0x40: p += 8     # ID
-            if sample_type & 0x80: p += 8     # CPU
-            if sample_type & 0x100: p += 8    # PERIOD
+            end = off + sz
+            sample_ip = 0
+            if sample_type & PERF_SAMPLE_IDENTIFIER:
+                p += 8
+            if sample_type & PERF_SAMPLE_IP and p + 8 <= end:
+                sample_ip = u64(p)
+                p += 8
+            if sample_type & PERF_SAMPLE_TID:
+                p += 8
+            if sample_type & PERF_SAMPLE_TIME:
+                p += 8
+            if sample_type & PERF_SAMPLE_ADDR:
+                p += 8
+            if sample_type & PERF_SAMPLE_ID:
+                p += 8
+            if sample_type & PERF_SAMPLE_STREAM_ID:
+                p += 8
+            if sample_type & PERF_SAMPLE_CPU:
+                p += 8
+            if sample_type & PERF_SAMPLE_PERIOD:
+                p += 8
             n_all += 1
-            if sample_type & 0x20 and p + 8 <= off + sz:   # CALLCHAIN
-                nr = u64(p); p += 8
+            if (sample_type & PERF_SAMPLE_CALLCHAIN) and p + 8 <= end:
+                nr = u64(p)
+                p += 8
                 leaf = None
                 for _ in range(nr):
-                    if p + 8 > off + sz:
+                    if p + 8 > end:
                         break
-                    v = u64(p); p += 8
+                    v = u64(p)
+                    p += 8
                     if v >= CTX_MASK:
                         continue
                     leaf = v
@@ -132,16 +216,7 @@ def main():
           % (n_all, n_kern, len(leaf_ips), runtime_base))
 
     sorted_addrs = sorted(leaf_ips)
-    inp = "\n".join("0x%x" % a for a in sorted_addrs) + "\n"
-    res = subprocess.run([symb, "--obj=" + vmlinux], input=inp, text=True, capture_output=True)
-    lines = [l for l in res.stdout.splitlines() if l.strip()]
-    loc = {}
-    k = 0
-    for a in sorted_addrs:
-        if k + 1 >= len(lines):
-            break
-        loc[a] = lines[k + 1]
-        k += 2
+    loc = symbolize_addrs(symb, vmlinux, sorted_addrs)
 
     func_tot = collections.Counter()
     func_lines = collections.defaultdict(collections.Counter)
@@ -153,16 +228,19 @@ def main():
             continue
         cnt = leaf_ips[a]
         func_tot[fn] += cnt
-        m = re.search(r":(\d+)(?::\d+)?$", loc.get(a, ""))
-        if m and int(m.group(1)) > 0:
-            func_lines[fn][int(m.group(1))] += cnt
+        if a in loc:
+            func_lines[fn][loc[a]] += cnt
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
+    with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         for fn, tot in func_tot.most_common():
-            f.write("%s:%d:%d\n" % (fn, tot, tot))
-            for line_no, c in sorted(func_lines[fn].items()):
-                f.write(" %d: %d\n" % (line_no, c))
+            head = func_lines[fn].get((0, 0), 0)
+            f.write("%s:%d:%d\n" % (fn, tot, head))
+            for (line_off, disc), c in sorted(func_lines[fn].items()):
+                if disc > 0:
+                    f.write(" %d.%d: %d\n" % (line_off, disc, c))
+                else:
+                    f.write(" %d: %d\n" % (line_off, c))
 
     nailed = sum(func_tot.values())
     print("[INFO] 已写出 %s" % out_path)

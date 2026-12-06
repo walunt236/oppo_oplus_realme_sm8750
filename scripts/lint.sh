@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 fail=0
 
-# 1) bash 语法
-for f in scripts/*.sh scripts/features/*.sh; do
+# 1) bash 语法（含 build.env 与 AnyKernel3 脚本）
+for f in scripts/*.sh scripts/features/*.sh scripts/build.env ak3_overlay/anykernel.sh; do
   if bash -n "$f" 2>/dev/null; then
     echo "[lint] bash -n: $f OK"
   else
@@ -14,16 +14,26 @@ for f in scripts/*.sh scripts/features/*.sh; do
   fi
 done
 
-# 2) CRLF：在 Windows 上编辑过的脚本，到 Linux runner 上会以
-#    "bash: $'\r': command not found" 直接失败，且报错行号会偏移
-for f in scripts/*.sh scripts/features/*.sh .github/workflows/*.yml configs/features/*.config; do
+# 1b) Python 语法
+for f in scripts/*.py; do
+  if python3 -m py_compile "$f" 2>/dev/null; then
+    echo "[lint] py_compile: $f OK"
+  else
+    echo "[lint][ERROR] py_compile: $f 失败"
+    python3 -m py_compile "$f" || true
+    fail=1
+  fi
+done
+
+# 2) CRLF：在 Windows 上编辑过的脚本/配置，到 Linux runner 上会直接失败或行号偏移
+for f in scripts/*.sh scripts/features/*.sh scripts/build.env scripts/*.py ak3_overlay/anykernel.sh .github/workflows/*.yml configs/features/*.config; do
   if grep -q $'\r' "$f" 2>/dev/null; then
     echo "[lint][ERROR] $f 含 CRLF 行尾"
     fail=1
   fi
 done
 
-# 3) heredoc 定界符必须顶格闭合
+# 3) heredoc 定界符必须顶格且无尾部空格闭合
 if ! python3 - << 'PYEOF'
 import pathlib, re, sys
 
@@ -33,8 +43,8 @@ for pattern in ('.github/workflows/*.yml', 'scripts/*.sh', 'scripts/features/*.s
         lines = f.read_text(encoding='utf-8', errors='replace').splitlines()
         text = "\n".join(lines)
         for t in set(re.findall(r'<<\s*-?\s*["\']?([A-Za-z_][A-Za-z0-9_]*)["\']?', text)):
-            if not any(l.rstrip() == t for l in lines):
-                print(f"[lint][ERROR] {f}: heredoc 定界符 {t} 无顶格闭合")
+            if not any(l == t for l in lines):
+                print(f"[lint][ERROR] {f}: heredoc 定界符 {t} 无顶格无尾空格闭合")
                 bad = 1
 sys.exit(bad)
 PYEOF

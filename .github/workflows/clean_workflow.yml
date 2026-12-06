@@ -20,6 +20,7 @@ on:
 jobs:
   clean-workflows:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       actions: write
       contents: read
@@ -50,7 +51,7 @@ jobs:
           echo "$all_workflows" | jq -r '.[] | select(.status != "in_progress" and .status != "queued") | .id' | while read -r id; do
             if ! grep -qw "$id" <<< "$keep_ids"; then
               echo "删除工作流 $id"
-              gh api -X DELETE "repos/$repo_full_name/actions/runs/$id" --silent
+              gh api -X DELETE "repos/$repo_full_name/actions/runs/$id" --silent || true
             fi
           done
 
@@ -68,12 +69,12 @@ jobs:
           cutoff_date=$(date -d "$KEEP_INPUT days ago" -u +"%Y-%m-%dT%H:%M:%SZ")
           echo "删除 $cutoff_date 之前的所有工作流..."
 
-          # 获取需要删除的工作流ID（--paginate 自动翻页）
-          to_delete_ids=$(gh api --paginate -X GET "repos/$repo_full_name/actions/runs?created=<$cutoff_date&per_page=100" |
-            jq -r --arg current_run "$GITHUB_RUN_ID" '[.[].workflow_runs[] |
+          # 获取需要删除的工作流ID（--paginate 每页输出一个 JSON 对象，必须 jq -s 合并）
+          to_delete_ids=$(gh api --paginate -X GET "repos/$repo_full_name/actions/runs?created=%3C$cutoff_date&per_page=100" |
+            jq -s -r --arg current_run "$GITHUB_RUN_ID" '[.[].workflow_runs[] |
             select(.id != ($current_run | tonumber) and .status != "in_progress" and .status != "queued") | .id] | .[]')
 
           for id in $to_delete_ids; do
             echo "删除工作流 $id (创建于 $cutoff_date 之前)"
-            gh api -X DELETE "repos/$repo_full_name/actions/runs/$id" --silent
+            gh api -X DELETE "repos/$repo_full_name/actions/runs/$id" --silent || true
           done

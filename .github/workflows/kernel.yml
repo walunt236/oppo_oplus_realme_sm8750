@@ -251,12 +251,16 @@ jobs:
               rm -f "$AFDO_LINK"
               cp -f "$PROFILE_SRC" "$AFDO_LINK"   # 拷贝而非软链：构建期间 profile 内容必须不可变
               echo "AFDO_PROFILE=$AFDO_LINK" >> "$GITHUB_ENV"
-              # profile 与 vmlinux 的符号表一致性校验（防止采样后内核又变过）
+              # profile 与 vmlinux 的符号表一致性校验（仅使用自采样本时执行，避免回退 GKI profile 被残留 .meta 误拦截）
               META="$AFDO_DIR/kernel.afdo.meta"
-              if [ -f "$META" ] && [ -f "$AFDO_DIR/vmlinux.latest" ]; then
-                NM_BIN=""
-                NM_BIN=$(find "$HOME/.toolchains" -maxdepth 3 -path '*/bin/llvm-nm' 2>/dev/null | head -1)
-                if [ -n "$NM_BIN" ]; then
+              if [ "$PROFILE_SRC" = "$AFDO_DIR/kernel.afdo" ] && [ -f "$META" ] && [ -f "$AFDO_DIR/vmlinux.latest" ]; then
+                # shellcheck source=scripts/build.env
+                . "$GITHUB_WORKSPACE/scripts/build.env"
+                NM_BIN="$HOME/.toolchains/$CLANG_DIR_NAME/bin/llvm-nm"
+                if [ ! -x "$NM_BIN" ]; then
+                  NM_BIN=$(find "$HOME/.toolchains" -maxdepth 3 -path '*/bin/llvm-nm' 2>/dev/null | head -1)
+                fi
+                if [ -n "$NM_BIN" ] && [ -x "$NM_BIN" ]; then
                   M1=$(sed -n "s/^vmlinux_syms=//p" "$META")
                   M2=$("$NM_BIN" --defined-only "$AFDO_DIR/vmlinux.latest" 2>/dev/null | awk '$2 ~ /^[tT]$/ {print $1, $3}' | md5sum | cut -c1-16)
                   if [ -n "$M1" ] && [ "$M1" != "$M2" ]; then
@@ -287,8 +291,7 @@ jobs:
               ;;
           esac
 
-      - name: 编译内核
-        if: ${{ !inputs.diagnosis }}
+      - name: 配置与编译内核
         run: |
           set -o pipefail
           : > "$HOME/kbuild.log"
@@ -299,7 +302,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: kernel-config-${{ github.run_id }}
-          if-no-files-found: warn
+          if-no-files-found: error
           path: kernel_workspace/common/out/build_config.txt
 
       - name: 汇总并打印构建日志
@@ -337,10 +340,10 @@ jobs:
             if [ -n "$line" ]; then AFDO="$line"; fi
             n=$(grep -c '应用失败' "$LOG" || true)
             if [ -n "$n" ]; then REJECTS="$n 条"; fi
-            if grep -q '增量编译' "$LOG" 2>/dev/null; then
-              MODE="增量编译"
-            elif grep -q '全量模式' "$LOG" 2>/dev/null; then
+            if grep -qE '全量模式|强制全量重建|clean_build 开启' "$LOG" 2>/dev/null; then
               MODE="全量模式"
+            elif grep -q '增量编译' "$LOG" 2>/dev/null; then
+              MODE="增量编译"
             fi
           fi
 

@@ -15,6 +15,7 @@ concurrency:
 jobs:
   clean-caches:
     runs-on: self-hosted
+    timeout-minutes: 15
     permissions:
       contents: read
 
@@ -26,8 +27,6 @@ jobs:
           exit 1
 
       - name: 清理本地 ccache 缓存
-        env:
-          CCACHE_DIR: ${{ env.CCACHE_DIR }}
         run: |
           export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
           echo "[INFO] 清理前 ccache 状态 ($CCACHE_DIR):"
@@ -42,8 +41,17 @@ jobs:
           echo "[INFO] 清理前磁盘占用:"
           df -h
 
-          # 当前工具链目录名（scripts/build.env 是唯一来源）
-          CLANG_DIR_NAME=$(bash -c 'source scripts/build.env >/dev/null 2>&1; echo "$CLANG_DIR_NAME"')
+          # 当前工具链目录名：优先从远端当前分支获取最新 scripts/build.env，避免工作区陈旧误删活跃 ThinLTO 缓存
+          BUILD_ENV_TMP=$(mktemp)
+          CLANG_DIR_NAME=""
+          if curl -fsSL --retry 2 --connect-timeout 10 --max-time 20 \
+               "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/scripts/build.env" \
+               -o "$BUILD_ENV_TMP" 2>/dev/null; then
+            CLANG_DIR_NAME=$(bash -c 'source "$1" >/dev/null 2>&1; echo "${CLANG_DIR_NAME:-}"' _ "$BUILD_ENV_TMP")
+          elif [ -f "$GITHUB_WORKSPACE/scripts/build.env" ]; then
+            CLANG_DIR_NAME=$(bash -c 'source "$1" >/dev/null 2>&1; echo "${CLANG_DIR_NAME:-}"' _ "$GITHUB_WORKSPACE/scripts/build.env")
+          fi
+          rm -f "$BUILD_ENV_TMP"
           echo "[INFO] 当前工具链目录: ${CLANG_DIR_NAME:-<未解析>}"
 
           # ThinLTO 缓存：只保留当前工具链子目录，清掉旧版本子目录与根目录散落的旧扁平缓存
@@ -63,10 +71,17 @@ jobs:
           AFDO="$HOME/.cache_patches/afdo"
           if [ -d "$AFDO" ]; then
             find "$AFDO" -maxdepth 1 -name 'kernel-*.afdo' -delete
-            # vmlinux 快照按 mtime 排序，只保留最新 1 份（用 find 而非 ls，避免 SC2012）
+            # vmlinux 快照按 mtime 排序，只保留最新 1 份，且始终保护 vmlinux.latest 指向的目标
+            LATEST_TARGET=""
+            if [ -L "$AFDO/vmlinux.latest" ]; then
+              LATEST_TARGET=$(readlink -f "$AFDO/vmlinux.latest" 2>/dev/null || true)
+            fi
             find "$AFDO" -maxdepth 1 -name 'vmlinux-[0-9]*' -printf '%T@\t%p\n' 2>/dev/null \
               | sort -nr | tail -n +2 | cut -f2- \
-              | while IFS= read -r f; do rm -f "$f"; done
+              | while IFS= read -r f; do
+                  [ -n "$LATEST_TARGET" ] && [ "$(readlink -f "$f" 2>/dev/null || true)" = "$LATEST_TARGET" ] && continue
+                  rm -f "$f"
+                done
             echo "[INFO] AFDO 目录现状:"
             find "$AFDO" -maxdepth 1 -mindepth 1 -printf '%10s  %p\n'
           fi
