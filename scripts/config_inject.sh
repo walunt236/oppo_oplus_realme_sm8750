@@ -116,7 +116,7 @@ BOOT_CMDLINE_EXTRA=" schedstats=disable panic=30 page_alloc.shuffle=0 cryptomgr.
 
 # 幂等替换：重复执行时先移除旧注入行再按当前参数重新插入
 sed -i '/strlcat(boot_command_line, /d' "$TARGET_SETUP"
-sed -i "/parse_early_param();/i \\	strlcat(boot_command_line, \"${BOOT_CMDLINE_EXTRA}\", sizeof(boot_command_line));" "$TARGET_SETUP"
+sed -i "/parse_early_param();/i \\	strlcat(boot_command_line, \"${BOOT_CMDLINE_EXTRA}\", COMMAND_LINE_SIZE);" "$TARGET_SETUP"
 
 if grep -q "strlcat(boot_command_line," "$TARGET_SETUP"; then
   info "cmdline 注入成功（parse_early_param 前，transparent_hugepage=${THP_MODE}${MEMCOMP_DESC}）"
