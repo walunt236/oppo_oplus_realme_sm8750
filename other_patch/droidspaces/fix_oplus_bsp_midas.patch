@@ -23,7 +23,7 @@ index 0c5e545..c124afb 100644
  
  struct pid init_struct_pid = {
  	.count		= REFCOUNT_INIT(1),
-@@ -89,6 +92,28 @@ struct pid_namespace init_pid_ns = {
+@@ -89,6 +92,29 @@ struct pid_namespace init_pid_ns = {
  };
  EXPORT_SYMBOL_GPL(init_pid_ns);
  

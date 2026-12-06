@@ -32,7 +32,7 @@
  
  	if (file) {
  		struct inode *inode = file_inode(vma->vm_file);
-@@ -442,6 +460,30 @@
+@@ -442,6 +460,29 @@
  bypass_orig_flow:
  #endif
  		pgoff = ((loff_t)vma->vm_pgoff) << PAGE_SHIFT;
