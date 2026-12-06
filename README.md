@@ -25,8 +25,7 @@
 | 参数 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `ksu_type` | choice | `ksu` | `resukisu` / `sukisu` / `ksunext` / `ksu` / `none` |
-| `susfs_enable` | bool | `false` | 需 `ksu_type != none`；关闭时写 `CONFIG_KSU_SUSFS=n`，预取与补丁全部跳过 |
-| `rekernel_enable` | bool | `false` | Re-Kernel 支持 |
+| `susfs_enable` | bool | `false` | 需 `ksu_type != none`（且与 `memcomp_enable` 互斥）；关闭时写 `CONFIG_KSU_SUSFS=n`，预取与补丁全部跳过 |
 | `baseband_guard` | bool | `false` | 基带保护 LSM |
 
 ### 内核特性
@@ -40,6 +39,8 @@
 | `bbr3_enable` | bool | `true` | BBRv3 拥塞控制 |
 | `adios_enable` | bool | `true` | ADIOS I/O 调度器 |
 | `bore_enable` | bool | `true` | BORE 调度器 |
+| `memcomp_enable` | bool | `false` | 启用 memcomp 内存压缩（关闭 ZRAM/ZSWAP，与 `susfs_enable` 互斥） |
+| `memcomp_compressor` | choice | `zstd` | memcomp 压缩算法：`zstd`（高压缩率）/ `lz4`（ARMv8 NEON 极速解压） |
 | `rcu_nocb_enable` | bool | `true` | RCU_NOCB_CPU + RCU_LAZY |
 | `droidspaces_enable` | choice | `false` | `false` / `standard` / `extend`（容器支持） |
 
@@ -48,7 +49,7 @@
 | 参数 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `afdo_mode` | choice | `use` | `off` / `use`（用已有采样）/ `generate`（出可采样内核） |
-| `o3_selective` | bool | `true` | `lib`、`crypto` 加 `-O3` + Polly |
+| `o3_selective` | bool | `true` | `lib`/`crypto` 加 `-O3` + Polly，11 处核心热路径局部 `-O3`（不含 Polly） |
 | `clean_build` | bool | `false` | 删 `out/` 全量重建 |
 | `diagnosis` | bool | `false` | 跑完源码同步+补丁+配置注入后导出 `.config`，不编译不打包 |
 | `ccache_update` | bool | `false` | 先删旧 ccache 缓存 |
@@ -99,7 +100,7 @@ bash scripts/lint.sh
 - LZ4 NEON ASM：[ferstar](https://github.com/ferstar) / [Xiaomichael](https://github.com/Xiaomichael) / [cctv18](https://github.com/cctv18)
 - ADIOS：[firelzrd/adios](https://github.com/firelzrd/adios)
 - wild kernels [https://github.com/WildKernels/OnePlus_KernelSU_SUSFS]
-- 编译工具链：[ZyCromerZ/Clang](https://github.com/ZyCromerZ/Clang)
+- 编译工具链：[Bouteillepleine/Clang](https://github.com/Bouteillepleine/Clang)（基于 ZyC Clang 19.1.2）
 - 打包：[osm0sis/AnyKernel3](https://github.com/osm0sis/AnyKernel3)、[topjohnwu/Magisk](https://github.com/topjohnwu/Magisk)
 
 ## 许可证

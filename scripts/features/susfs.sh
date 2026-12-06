@@ -19,8 +19,8 @@ SUSFS_BRANCH="${SUSFS_BRANCH:-gki-${QCOM_SERIES:-android15-6.6}}"
 
 # ---- 原块开始（apply_patches.sh 第 173-249 行，原样搬迁，勿改） ----
 # SUSFS
-if [[ "$SUSFS_ENABLE" == "true" ]]; then
-  if [[ "$KSU_TYPE" != "none" ]]; then
+if [[ "${SUSFS_ENABLE:-false}" == "true" ]]; then
+  if [[ "${KSU_TYPE:-none}" != "none" ]]; then
     cd "$GITHUB_WORKSPACE/kernel_workspace"
     info "添加 susfs 补丁..."
 
@@ -45,22 +45,24 @@ if [[ "$SUSFS_ENABLE" == "true" ]]; then
 
     sed -i '/^    unsigned int nr_subpages = __PAGE_SIZE \/ PAGE_SIZE;$/d; /^    pagemap_entry_t \*res = NULL;$/d' ./fs/proc/task_mmu.c || true
 
-    patch -p1 -N -F 3 < 69_hide_stuff.patch > /tmp/hide.log 2>&1 || true
-    if grep -q 'show_vma_header_prefix_fake' ./fs/proc/task_mmu.c 2>/dev/null; then
-      info "隐藏 VMA 功能已生效"
+    patch -p1 -N -t -F 3 < 69_hide_stuff.patch > /tmp/hide.log 2>&1 || true
+    if grep -q 'show_vma_header_prefix_fake' ./fs/proc/task_mmu.c 2>/dev/null && \
+       grep -q 'framework-res.apk' ./fs/proc/base.c 2>/dev/null; then
+      info "隐藏 VMA 功能已生效（task_mmu.c + base.c）"
     else
-      warn "69_hide_stuff 补丁未生效（明细 /tmp/hide.log）"
+      warn "69_hide_stuff 补丁未完全生效（明细 /tmp/hide.log）"
     fi
     cd ..
   else
     info "跳过 susfs 配置（未选择 KernelSU）"
   fi
 
-  if [[ "$KSU_TYPE" == "ksu" ]]; then
+  if [[ "${KSU_TYPE:-none}" == "ksu" ]]; then
     info "为原版 KernelSU 添加补丁..."
-    cp ./susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ./KernelSU/ || warn "susfs-ksu 补丁文件缺失，跳过补丁应用"
+    cp ./susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ./KernelSU/ \
+      || die "susfs-ksu 补丁文件缺失，中止构建"
     cd ./KernelSU
-    patch -p1 < 10_enable_susfs_for_ksu.patch > /tmp/susfs_ksu.log 2>&1 || true
+    patch -p1 -N -t < 10_enable_susfs_for_ksu.patch > /tmp/susfs_ksu.log 2>&1 || true
     REJ_N=$(find . -name "*.rej" 2>/dev/null | wc -l)
     if grep -rqs 'susfs' kernel/Kconfig 2>/dev/null; then
       if [ "$REJ_N" -eq 0 ]; then
@@ -70,22 +72,20 @@ if [[ "$SUSFS_ENABLE" == "true" ]]; then
         warn "SUSFS ↔ KernelSU 集成已生效，但有 ${REJ_N} 个 hunk 未应用（上游补丁滞后于 main）"
       fi
     else
-      warn "susfs-ksu 集成补丁未生效（明细 /tmp/susfs_ksu.log）"
+      tail -n 10 /tmp/susfs_ksu.log || true
+      die "susfs-ksu 集成补丁未生效，中止构建"
     fi
 
-    # 上游补丁按旧版 reset_avc_cache(u32) 写的上下文，在 main 上该 hunk 必然 reject，
-    # 结果 apply_kernelsu_rules() 里缺少 susfs_set_batch_sid() 调用。
-    # 后果：susfs_zygote_sid 恒为 0 -> is_zygote() 恒假 -> 管理器的 ksu fd 装不上
-    # -> 管理器显示"未安装"（但 su 走 execveat 钩子，正常可用）。
     RULES_FILE=./kernel/selinux/rules.c
     if [ -f "$RULES_FILE" ] && \
        grep -rqs "void susfs_set_batch_sid" ./kernel/selinux/selinux.c 2>/dev/null && \
-       ! grep -q "susfs_set_batch_sid" "$RULES_FILE"; then
-      if ! grep -qs "susfs_set_batch_sid" ./kernel/selinux/selinux.h 2>/dev/null; then
+       ! grep -q 'susfs_set_batch_sid();' "$RULES_FILE"; then
+      if ! grep -qs "susfs_set_batch_sid" ./kernel/selinux/selinux.h 2>/dev/null && \
+         ! grep -q "extern void susfs_set_batch_sid" "$RULES_FILE"; then
         sed -i "1i extern void susfs_set_batch_sid(void);" "$RULES_FILE"
       fi
       sed -i "0,/reset_avc_cache(pol->latest_granting);/s//&\n    susfs_set_batch_sid();/" "$RULES_FILE"
-      if grep -q "susfs_set_batch_sid" "$RULES_FILE"; then
+      if grep -q 'susfs_set_batch_sid();' "$RULES_FILE"; then
         info "已补上 susfs_set_batch_sid()：SID 初始化恢复（修复管理器未识别）"
       else
         warn "susfs_set_batch_sid() 补写失败，管理器可能仍显示未安装"

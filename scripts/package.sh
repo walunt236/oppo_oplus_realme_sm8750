@@ -91,7 +91,6 @@ F2FS: ${F2FS_ENABLE:-true}
 BORE: ${BORE_ENABLE:-true}
 MEMCOMP: ${MEMCOMP_ENABLE:-false} (${MEMCOMP_COMPRESSOR:-zstd})
 AutoFDO: ${AFDO_MODE:-off}
-Re-Kernel: ${REKERNEL_ENABLE:-false}
 BBG: ${BASEBAND_GUARD:-false}
 RCU_NOCB: ${RCU_NOCB_ENABLE:-true}
 O3: ${O3_SELECTIVE:-true}

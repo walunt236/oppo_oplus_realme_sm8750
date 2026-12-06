@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WildKernels 额外小补丁：调度扫描顺序 / clear_page 对齐（已固化到 other_patch/wild/）
+# WildKernels 额外小补丁：clear_page 16 字节对齐（已固化到 other_patch/wild/）
 # 开关：WILD_EXTRA_ENABLE（默认 true）
 set -euo pipefail
 WS="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -11,23 +11,21 @@ if [ "${WILD_EXTRA_ENABLE:-true}" != "true" ]; then
   exit 0
 fi
 
-# 2 个补丁已固化到 other_patch/wild/，不再依赖构建机缓存
 COMMON="$WS/kernel_workspace/common"
 [ -d "$COMMON" ] || { warn "[WILD_EXTRA] 内核目录不存在"; exit 0; }
 cd "$COMMON"
 
-# use_unlikely_wrap_cpufreq 已移除：它改的是 cpumask_min_limit_store[]，只存在于
-# add_limitation_scaling_min_freq 特性里（我们未启用），无依赖时永远无法应用。
-for p in adjust_cpu_scan_order clear_page_16bytes_align; do
-  f="$GITHUB_WORKSPACE/other_patch/wild/$p.patch"
-  if [ ! -f "$f" ]; then
-    warn "[WILD_EXTRA] 缺少 $f，跳过"
-    continue
-  fi
-  if patch -p1 --forward -F 3 < "$f" >/dev/null 2>&1; then
-    info "[WILD_EXTRA] 已应用 $p"
-  else
-    warn "[WILD_EXTRA] $p 应用失败或已存在，跳过"
-  fi
-done
+# adjust_cpu_scan_order 已移除：commit 20e508d375c0 自 Linux 6.3 起已在主线合入。
+# use_unlikely_wrap_cpufreq 已移除：目标函数在当前树未启用。
+PATCH_NAME="clear_page_16bytes_align"
+PATCH_FILE="$GITHUB_WORKSPACE/other_patch/wild/${PATCH_NAME}.patch"
+if [ ! -f "$PATCH_FILE" ]; then
+  warn "[WILD_EXTRA] 缺少 $PATCH_FILE，跳过"
+  exit 0
+fi
+if patch -p1 --forward -F 3 < "$PATCH_FILE" > "/tmp/wild_extra_${PATCH_NAME}.log" 2>&1; then
+  info "[WILD_EXTRA] 已应用 $PATCH_NAME"
+else
+  warn "[WILD_EXTRA] $PATCH_NAME 应用失败或已存在，跳过（明细 /tmp/wild_extra_${PATCH_NAME}.log）"
+fi
 exit 0

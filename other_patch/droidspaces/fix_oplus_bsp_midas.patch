@@ -23,7 +23,7 @@ index 0c5e545..c124afb 100644
  
  struct pid init_struct_pid = {
  	.count		= REFCOUNT_INIT(1),
-@@ -89,6 +92,30 @@ struct pid_namespace init_pid_ns = {
+@@ -89,6 +92,28 @@ struct pid_namespace init_pid_ns = {
  };
  EXPORT_SYMBOL_GPL(init_pid_ns);
  
@@ -38,15 +38,14 @@ index 0c5e545..c124afb 100644
 +void __init init_ghost_task(void)
 +{
 +	memcpy(&ghost_task, &init_task, sizeof(struct task_struct));
-+	
-+	strncpy(ghost_task.comm, "ghost-task-sentinel", TASK_COMM_LEN);
++
++	strscpy(ghost_task.comm, "ghost-task", TASK_COMM_LEN);
 +	ghost_task.pid = -1;
 +	ghost_task.tgid = -1;
++	ghost_task.group_leader = &ghost_task;
 +
-+	set_task_usage(ghost_task.usage, 1000);
-+#ifdef CONFIG_REFCOUNT_FULL
-+	refcount_set(&ghost_task.refcount, 1000);
-+#endif
++	/* 饱和引用计数，防止外部模块多放一次 put_task_struct 触发释放静态 BSS */
++	set_task_usage(ghost_task.usage, REFCOUNT_SATURATED);
 +
 +	ghost_task_ready = true;
 +}

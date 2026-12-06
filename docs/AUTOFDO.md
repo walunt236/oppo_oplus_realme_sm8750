@@ -6,9 +6,9 @@
 
 | `afdo_mode` | 作用 | 产物 |
 |---|---|---|
-| `off`（默认） | 不启用 | — |
+| `off` | 不启用 | — |
 | `generate` | 构建**可采样内核**：加 `-fdebug-info-for-profiling`，产出带调试信息的 vmlinux | `~/.cache_patches/afdo/vmlinux-<时间戳>` |
-| `use` | 用 profile 做优化构建 | 内核镜像 |
+| `use`（默认） | 用 profile 做优化构建 | 内核镜像 |
 
 `use` 模式下 profile 的选取优先级：
 
@@ -148,8 +148,8 @@ perf.data 里带 `[kernel.kallsyms]_stext` 的 mmap 事件，记录了内核运�
 ### 符号与行号
 
 ```
-llvm-nm --defined-only -S vmlinux   → 函数地址表（二分查找定位）
-llvm-symbolizer --obj=vmlinux       → 地址 → 源码行号
+llvm-nm --defined-only -S vmlinux                        → 函数地址表（二分查找定位）
+llvm-symbolizer --no-inlines --output-style=JSON --obj=vmlinux → 地址 → 函数相对行偏移（Line - StartLine）与 discriminator
 ```
 
 ### 覆盖率

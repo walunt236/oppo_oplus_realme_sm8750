@@ -68,9 +68,18 @@ rm -f /tmp/hmbird_config.patch
 # f2fs_reduce_congestion / f2fs_enlarge_min_fsync_blocks / reduce_gc_thread_sleep_time
 # 已由 scripts/features/f2fs.sh 的 other_patch/f2fs/f2fs_gc_tuning.patch 统一管理
 # （拥塞 20→6ms、min_fsync_blocks 8→20、urgent sleep 500→50ms），此处不再重复应用。
-# 11 个小补丁已固化到 other_patch/wild/（防上游删改分支导致构建静默退化），
-# overwriter / hmbird_config 仍从 $WILD_DIR 读取。
-for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch increase_ext4_default_commit_age increase_sk_mem_packets minimise_wakeup_time reduce_freeze_timeout silence_irq_cpu_logspam silence_system_logspam; do
+# 已剔除 9 个死代码/副作用/存在 bug 的 WildKernels 小补丁：
+#   - int_sqrt（x >= 2^62 数学错误 + 慢于 arm64 clz）
+#   - optimized_mem_operations（arm64 死代码 + 越界读历史 bug）
+#   - file_struct_8bytes_align（64 位 arm64 空跑却碰 KMI 结构体）
+#   - mem_opt_prefetch（2015 流式预取冲突 Oryon 硬件预取）
+#   - increase_ext4_default_commit_age（5s->30s 扩大断电丢数据窗口）
+#   - increase_sk_mem_packets（默认 socket 缓冲 4 倍膨胀）
+#   - minimise_wakeup_time（已过期闹钟符号下溢可导致 49.7 天唤醒锁）
+#   - reduce_freeze_timeout（1s 冻结超时 + 破坏 sysfs 写入语义）
+#   - silence_system_logspam（无视日志级别吞掉 healthd/logd/dashd 关键故障日志）
+# 仅保留 2 个无副作用小补丁（固化于 other_patch/wild/）。
+for p in reduce_cache_pressure silence_irq_cpu_logspam; do
   if patch -p1 --forward -f < "$GITHUB_WORKSPACE/other_patch/wild/$p.patch" > "/tmp/hmbird_${p}.log" 2>&1; then
     info "[HMBIRD] 已应用 $p"
   else

@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..d95c737
 --- /dev/null
 +++ b/drivers/misc/ntsync.c
-@@ -0,0 +1,1272 @@
+@@ -0,0 +1,1277 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ntsync.c - Kernel driver for NT synchronization primitives
@@ -1220,15 +1220,18 @@ index 0000000..d95c737
 +    char *ctx = "u:object_r:gpu_device:s0";
 +    if (!kern_path("/dev/ntsync", LOOKUP_FOLLOW, &path)) {
 +        struct inode *inode = d_backing_inode(path.dentry);
-+        if (inode) {
++        if (inode && !mnt_want_write(path.mnt)) {
++            inode_lock(inode);
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5,12,0)
-+             __vfs_setxattr_noperm(path.dentry, "security.selinux", ctx, strlen(ctx) + 1, 0);
++            __vfs_setxattr_noperm(path.dentry, "security.selinux", ctx, strlen(ctx) + 1, 0);
 +#elif LINUX_VERSION_CODE < KERNEL_VERSION(6,3,0)
 +            __vfs_setxattr_noperm(&init_user_ns, path.dentry, "security.selinux", ctx, strlen(ctx) + 1, 0);
 +#else
 +            __vfs_setxattr_noperm(&nop_mnt_idmap, path.dentry, "security.selinux", ctx, strlen(ctx) + 1, 0);
 +#endif
 +            inode->i_mode = (inode->i_mode & ~S_IALLUGO) | 0666;
++            inode_unlock(inode);
++            mnt_drop_write(path.mnt);
 +            pr_info("ntsync: Applied 0666 and gpu_device context\n");
 +        }
 +        path_put(&path);

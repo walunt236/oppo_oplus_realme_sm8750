@@ -33,11 +33,6 @@ on:
           - 'false'
           - 'standard'
           - 'extend'
-      rekernel_enable:
-        description: 'Re-Kernel支持'
-        required: true
-        type: boolean
-        default: false
       baseband_guard:
         description: '基带保护'
         required: true
@@ -149,7 +144,6 @@ jobs:
       SUSFS_ENABLE: ${{ inputs.susfs_enable }}
       LZ4KD_ENABLE: ${{ inputs.lz4kd_enable }}
       DROIDSPACES_ENABLE: ${{ inputs.droidspaces_enable }}
-      REKERNEL_ENABLE: ${{ inputs.rekernel_enable }}
       BASEBAND_GUARD: ${{ inputs.baseband_guard }}
       ADIOS_ENABLE: ${{ inputs.adios_enable }}
       BBR3_ENABLE: ${{ inputs.bbr3_enable }}

@@ -20,21 +20,22 @@ apply_patches.sh：428 → 217 → 73 行；剩余内容为调用顺序与状态
 | Droidspaces | features/droidspaces.sh | DROIDSPACES_ENABLE | false 跳过，standard/extend 生效 |
 | ADIOS | features/adios.sh | ADIOS_ENABLE（默认 true） | — |
 | KVM NVHE | features/nvhe.sh | 无（始终执行） | AutoFDO .rel.llvm 元数据兼容；补丁幂等，只在 gen-hyprel.c 未打过时生效 |
-| Re-Kernel | features/rekernel.sh | REKERNEL_ENABLE | 沿用原变量，默认关闭 |
 | Baseband-guard | features/baseband.sh | BASEBAND_GUARD | 沿用原变量，含 LSM 注入校验 |
-| BBRv3 | features/bbr3.sh | BBR3_ENABLE（默认 true） | — |
+| BBRv3 | features/bbr3.sh | BBR3_ENABLE（默认 true） | 优先复用 `$WILD_DIR` 本地缓存 |
 | 调度器 | features/sched.sh | SCHED_ENABLE（默认 true） | NEXT_BUDDY / HRTICK / SIS_PROP / CACHE_HOT_BUDDY / LB_MIN |
-| f2fs | features/f2fs.sh | F2FS_ENABLE（默认 true） | ATGC 路径 bug 已修（0aae0936） |
-| libbpf | features/libbpf.sh | 无（始终执行） | 新 glibc 下 strchr() const 兼容；关掉只会编译失败，自带 const const 自愈 |
+| f2fs | features/f2fs.sh | F2FS_ENABLE（默认 true） | ATGC（非 LFS）/ GC_MERGE（remount 保留）+ GC 三项调优 |
+| libbpf | features/libbpf.sh | 无（始终执行） | 新 glibc 下 strchr() const 兼容；关掉只会编译失败，自带 const 自愈 |
 | BORE | features/bore.sh | BORE_ENABLE（默认 true） | 7.0.0 补丁 + 7.0.1r2 审计修复；sched_bore 默认 1（开机即接管） |
-| WildKernels 小补丁 | features/wild_extra.sh | WILD_EXTRA_ENABLE（默认 true） | 扫描顺序 / clear_page 16B 对齐 / cpufreq unlikely |
-| HMBIRD | features/hmbird.sh | 无（始终执行） | 原 87-152；Overwriter/Defconfig/11 个固化补丁/mm_*，子脚本内 cd common |
-| 收尾 | features/finalize.sh | 无（始终执行） | 原 11-27、154-187；count_rejs 助手随块，Unicode/lz4 CFLAGS/dma-buf 回滚/reject 汇总 |
+| WildKernels 小补丁 | features/wild_extra.sh | WILD_EXTRA_ENABLE（默认 true） | `clear_page_16bytes_align` |
+| memcomp | features/memcomp.sh | MEMCOMP_ENABLE（默认 false） | 内存压缩（关闭 ZRAM/ZSWAP，与 SUSFS 互斥） |
+| mTHP | features/mthp.sh | 无（始终执行） | OpenCloudOS PR 1218 `compaction_capture` 修复 |
+| HMBIRD | features/hmbird.sh | 无（始终执行） | Overwriter / Hmbird Defconfig / 2 个无副作用 Wild 补丁 / mm_* |
+| 收尾 | features/finalize.sh | 无（始终执行） | 置于 `apply_patches.sh` 末尾：Unicode 防检测补丁 + 全量 `.rej` 统计与清理 |
 
 ### 已抽取（配置片段）
 
-configs/features/ 下 17 个片段：adios、bore、droidspaces、droidspaces_extend、hz300、
-kernel_tunables、ksu_susfs、lz4kd、misc_toggles、namespaces、netfilter、
+configs/features/ 下 18 个片段：adios、bore、droidspaces、droidspaces_extend、hz300、
+kernel_tunables、ksu_susfs、lz4kd、memcomp、misc_toggles、namespaces、netfilter、
 perf_toggles、rcu、tmpfs、ubsan_oem、zram、zsmalloc_chain
 
 config_inject.sh：587 → 143 行，配置指令序列与改造前逐行一致。

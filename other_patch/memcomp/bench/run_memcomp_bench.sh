@@ -20,6 +20,7 @@ s() { cat /sys/kernel/mm/memcomp/stat 2>/dev/null || echo unavailable; }
     sleep 10
     s
     kill -9 "$P" 2>/dev/null
+    wait "$P" 2>/dev/null || true
     sleep 2
   else
     echo "memhog missing: $MEMHOG"

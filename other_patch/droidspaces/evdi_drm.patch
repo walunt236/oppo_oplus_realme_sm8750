@@ -3001,7 +3001,7 @@ new file mode 100644
 index 000000000000..a6d632673e26
 --- /dev/null
 +++ b/drivers/gpu/drm/evdi/evdi_ioctl.c
-@@ -0,0 +1,1285 @@
+@@ -0,0 +1,1293 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (C) 2012 Red Hat
@@ -3146,7 +3146,7 @@ index 000000000000..a6d632673e26
 +
 +	prefetchw(dst);
 +	not = copy_from_user(dst, src, len);
-+	if (not == len)
++	if (not != 0)
 +		return -EFAULT;
 +
 +	return 0;
@@ -3160,7 +3160,7 @@ index 000000000000..a6d632673e26
 +		return 0;
 +
 +	not = copy_to_user(dst, src, len);
-+	if (not == len)
++	if (not != 0)
 +		return -EFAULT;
 +
 +	return 0;
@@ -4057,6 +4057,10 @@ index 000000000000..a6d632673e26
 +	req = evdi_inflight_take(evdi, cb->poll_id);
 +	if (!req)
 +		return 0;
++	if (req->type != get_buf) {
++		evdi_inflight_req_put(req);
++		return -EINVAL;
++	}
 +
 +	if (cb->numFds < 0 || cb->numInts < 0 ||
 +	    cb->numFds > EVDI_MAX_FDS || cb->numInts > EVDI_MAX_INTS)
@@ -4132,6 +4136,10 @@ index 000000000000..a6d632673e26
 +
 +	req = evdi_inflight_take(evdi, cb->poll_id);
 +	if (req) {
++		if (req->type != create_buf) {
++			evdi_inflight_req_put(req);
++			return -EINVAL;
++		}
 +		if (cb->id < 0 || cb->stride < 0) {
 +			req->reply.create.id = 0;
 +			req->reply.create.stride = 0;

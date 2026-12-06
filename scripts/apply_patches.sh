@@ -43,9 +43,6 @@ bash "$GITHUB_WORKSPACE/scripts/features/adios.sh"
 # KVM NVHE（模块化）
 bash "$GITHUB_WORKSPACE/scripts/features/nvhe.sh"
 
-# Re-Kernel（模块化）
-bash "$GITHUB_WORKSPACE/scripts/features/rekernel.sh"
-
 # Baseband-guard（模块化）
 bash "$GITHUB_WORKSPACE/scripts/features/baseband.sh"
 
