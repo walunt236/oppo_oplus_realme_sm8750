@@ -91,13 +91,10 @@ done
 # 只优化 lib/、crypto/ 的设计，也是升级 Clang 版本的风险源。Polly 现仅由
 # build_kernel.sh 的 O3_SELECTIVE 在 lib/ 与 crypto/ 局部启用。
 
-# mm_kvmalloc / mm_slab：2026-11-27 的 #59 构建（移除这两个补丁）在真机上卡开机，
-# 回滚后正常。后续定位 #59 卡开机根因不在 mm_slab，而是当时同时关闭 UBSAN_TRAP 触发
-# include/linux/sched.h:1205 的 in_ubsan 字段，改变了 task_struct KMI 布局。
-# Phase 1B 单变量解绑：只停用 mm_slab（消除 SLAB_HWCACHE_ALIGN 对 anon_vma_chain /
-# vmap_area / anon_vma 等对象的 64B/128B 强制对齐膨胀，释放小对象 Slab 内存）；
-# mm_kvmalloc 保持原样不动以做严格单变量验证。mm_slab.patch 暂留 other_patch/mm/
-# （方便实机异常时秒回滚，待 Phase 1B 实机稳态后再彻底删除）。
+# mm_kvmalloc：vendor 依赖补丁，保持应用（#59 卡开机根因已定位为 UBSAN_TRAP=n
+# 触发 include/linux/sched.h:1205 in_ubsan 字段、破坏 task_struct KMI，与 mm_slab 无关）。
+# mm_slab.patch：Phase 1B 实测负收益（全局 SLAB_HWCACHE_ALIGN 把 16B/32B 小对象与
+# vmap_area 等强拉到 64B/128B），已在 Phase 1B 正式移除。
 f_="$GITHUB_WORKSPACE/other_patch/mm/mm_kvmalloc.patch"
 if [ -f "$f_" ]; then
   if patch -p1 --forward -f < "$f_" >/dev/null 2>&1; then

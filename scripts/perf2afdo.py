@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""simpleperf perf.data -> LLVM sample profile（函数级 + 相对行号偏移级计数）
+"""simpleperf perf.data -> LLVM sample profile（函数级 + 相对行号 + DWARF 嵌套内联树）
 
 为什么不用 llvm-profgen：
     llvm-profgen 的 checkPerfScriptType() 只接受带 LBR 分支记录的样本，
-    而 arm64 设备普遍没有 LBR（simpleperf `-b` 报 branch stack not supported），
+    而 arm64 设备普遍没有 LBR（simpleperf -b 报 branch stack not supported），
     ETM 又需要 bootloader 开启。本脚本绕过该限制：直接解析 perf.data 的
-    调用栈叶子 IP，用 vmlinux 符号表 + llvm-symbolizer JSON（--no-inlines）
-    计算函数相对行偏移（Line - StartLine）与 discriminator，聚合出规范的 AutoFDO profile。
+    调用栈叶子 IP，用 vmlinux 符号表 + llvm-symbolizer --inlines JSON 还原
+    DWARF 内联栈，聚合出带嵌套内联调用点的规范 AutoFDO profile。
 
 用法:
     perf2afdo.py <perf.data> [vmlinux] [输出文件]
@@ -14,18 +14,22 @@
 输出格式（LLVM sample profile 文本）:
     func:总样本:入口样本
      行偏移[.discriminator]: 样本数
+     行偏移[.discriminator]: 内联函数:子样本数
+       子函数嵌套条目...
 """
 import bisect
 import collections
 import glob
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
 
 CTX_MASK = 0xFFFFFFFFFFFFFF00      # perf 调用栈上下文标记的上界
 KERN_SPAN = 0x40000000             # 内核文本地址窗口
+MAX_LINE_OFF = 65535               # LLVM sample profile 行偏移上限
 
 # <linux/perf_event.h> perf_event_sample_format 位定义
 PERF_SAMPLE_IP = 1 << 0            # 0x1
@@ -40,14 +44,26 @@ PERF_SAMPLE_PERIOD = 1 << 8        # 0x100
 PERF_SAMPLE_STREAM_ID = 1 << 9     # 0x200
 PERF_SAMPLE_IDENTIFIER = 1 << 16   # 0x10000
 
+LLVM_SUFFIX_RE = re.compile(r"\.llvm\.\d+$")
+BAD_NAME_RE = re.compile(r"[\s:]")
+
+
+def normalize_name(name):
+    """去掉 ThinLTO 随机后缀；过滤空名 / '??' / 含空白或冒号的非法内联函数名。"""
+    if not name:
+        return None
+    name = LLVM_SUFFIX_RE.sub("", name)
+    if not name or name == "??" or BAD_NAME_RE.search(name):
+        return None
+    return name
+
 
 def find_toolchain():
     cand = []
     clang_dir = os.environ.get("CLANG_DIR_NAME")
     if clang_dir:
-        cand.append(os.path.expanduser(f"~/.toolchains/{clang_dir}/bin"))
+        cand.append(os.path.expanduser("~/.toolchains/" + clang_dir + "/bin"))
     cand.append("/opt/toolchains/bin")
-    # 未指定 CLANG_DIR_NAME 时，按字典序倒序兜底（最新版本优先）
     cand += sorted(glob.glob(os.path.expanduser("~/.toolchains/Clang-*/bin")), reverse=True)
     for d in cand:
         if os.path.isfile(os.path.join(d, "llvm-nm")) and os.path.isfile(os.path.join(d, "llvm-symbolizer")):
@@ -69,20 +85,32 @@ def load_symbols(nm, vmlinux):
     return syms, [s[0] for s in syms]
 
 
-def symbolize_addrs(symb, vmlinux, sorted_addrs):
-    """使用 --no-inlines --output-style=JSON 保证输入地址与结果严格 1:1 对齐。"""
+class Node:
+    __slots__ = ("total", "body", "callsites")
+
+    def __init__(self):
+        self.total = 0
+        self.body = collections.Counter()
+        self.callsites = {}
+
+
+def symbolize_inlines(symb, vmlinux, sorted_addrs):
+    """--inlines --output-style=JSON：单行 JSON 与输入地址严格 1:1 对齐。
+
+    返回 {addr: [(name, line_off, disc), ...]}，帧序为 [最内层 .. 最外层]。
+    """
     if not sorted_addrs:
         return {}
     inp = "\n".join("0x%x" % a for a in sorted_addrs) + "\n"
     res = subprocess.run(
-        [symb, "--no-inlines", "--output-style=JSON", "--obj=" + vmlinux],
+        [symb, "--inlines", "--output-style=JSON", "--obj=" + vmlinux],
         input=inp,
         text=True,
         capture_output=True,
         check=True,
     )
     loc = {}
-    out_lines = [l for l in res.stdout.splitlines() if l.strip()]
+    out_lines = [ln for ln in res.stdout.splitlines() if ln.strip()]
     if len(out_lines) != len(sorted_addrs):
         print(
             "[WARN] llvm-symbolizer 返回行数(%d)与地址数(%d)不一致，按最小长度对齐"
@@ -94,16 +122,61 @@ def symbolize_addrs(symb, vmlinux, sorted_addrs):
             obj = json.loads(raw)
         except json.JSONDecodeError:
             continue
-        sym_list = obj.get("Symbol") or []
-        if not sym_list:
-            continue
-        frame = sym_list[0]
-        line = int(frame.get("Line") or 0)
-        start_line = int(frame.get("StartLine") or 0)
-        disc = int(frame.get("Discriminator") or 0)
-        if line > 0 and start_line > 0 and line >= start_line:
-            loc[addr] = (line - start_line, disc)
+        frames = []
+        for fr in obj.get("Symbol") or []:
+            name = normalize_name(fr.get("FunctionName"))
+            line = int(fr.get("Line") or 0)
+            start = int(fr.get("StartLine") or 0)
+            disc = int(fr.get("Discriminator") or 0)
+            off = None
+            if line > 0 and start > 0 and line >= start and 0 <= line - start < MAX_LINE_OFF:
+                off = line - start
+            frames.append((name, off, disc))
+        if frames:
+            loc[addr] = frames
     return loc
+
+
+def add_sample(root, addr, cnt, frames, find_sym):
+    """把一条样本累加进嵌套内联树；返回 True 表示已计入（含安全退化）。"""
+    top = normalize_name(find_sym(addr) or "")
+    if not top:
+        return False
+    seq = list(reversed(frames))  # 外->内
+    node = root.setdefault(top, Node())
+    node.total += cnt
+    for i, (_name, off, disc) in enumerate(seq):
+        if off is None:
+            # 当前帧行号不可用于 profile：total 已计，安全结束（不产出残缺节点）
+            return True
+        if i == len(seq) - 1:
+            node.body[(off, disc)] += cnt
+            return True
+        next_name, next_off, _next_disc = seq[i + 1]
+        if next_name is None or next_off is None:
+            # 下一帧无效：退化为当前层 body
+            node.body[(off, disc)] += cnt
+            return True
+        child = node.callsites.setdefault((off, disc), {}).setdefault(next_name, Node())
+        child.total += cnt
+        node = child
+    return True
+
+
+def _key(off, disc):
+    return ("%d.%d" % (off, disc)) if disc > 0 else ("%d" % off)
+
+
+def write_node(f, node, depth, stats):
+    indent = " " * depth
+    for (off, disc), c in sorted(node.body.items()):
+        f.write("%s%s: %d\n" % (indent, _key(off, disc), c))
+        stats["body_lines"] += 1
+    for (off, disc), callees in sorted(node.callsites.items()):
+        for callee, child in sorted(callees.items()):
+            f.write("%s%s: %s:%d\n" % (indent, _key(off, disc), callee, child.total))
+            stats["nested_callsites"] += 1
+            write_node(f, child, depth + 1, stats)
 
 
 def main():
@@ -205,7 +278,6 @@ def main():
                     n_kern += 1
                     leaf_ips[leaf - runtime_base + stext_link] += 1
             elif sample_ip and runtime_base and runtime_base <= sample_ip < runtime_base + KERN_SPAN:
-                # 纯 IP 采样（无 --call-graph）：直接用样本 IP 作为叶子
                 n_kern += 1
                 leaf_ips[sample_ip - runtime_base + stext_link] += 1
         off += sz
@@ -216,39 +288,55 @@ def main():
           % (n_all, n_kern, len(leaf_ips), runtime_base))
 
     sorted_addrs = sorted(leaf_ips)
-    loc = symbolize_addrs(symb, vmlinux, sorted_addrs)
+    inlines = symbolize_inlines(symb, vmlinux, sorted_addrs)
 
-    func_tot = collections.Counter()
-    func_lines = collections.defaultdict(collections.Counter)
+    root = {}
     unmapped = 0
     for a in sorted_addrs:
-        fn = find_sym(a)
-        if not fn:
+        top_sym = find_sym(a)
+        if not top_sym:
             unmapped += 1
             continue
         cnt = leaf_ips[a]
-        func_tot[fn] += cnt
-        if a in loc:
-            func_lines[fn][loc[a]] += cnt
+        frames = inlines.get(a)
+        if not frames:
+            top = normalize_name(top_sym)
+            if not top:
+                unmapped += 1
+                continue
+            add_sample(root, a, cnt, [(top, 0, 0)], find_sym)
+            continue
+        add_sample(root, a, cnt, frames, find_sym)
 
+    stats = {"body_lines": 0, "nested_callsites": 0}
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
-        for fn, tot in func_tot.most_common():
-            head = func_lines[fn].get((0, 0), 0)
-            f.write("%s:%d:%d\n" % (fn, tot, head))
-            for (line_off, disc), c in sorted(func_lines[fn].items()):
-                if disc > 0:
-                    f.write(" %d.%d: %d\n" % (line_off, disc, c))
-                else:
-                    f.write(" %d: %d\n" % (line_off, c))
+        for fn, node in sorted(root.items(), key=lambda kv: -kv[1].total):
+            head = node.body.get((0, 0), 0)
+            f.write("%s:%d:%d\n" % (fn, node.total, head))
+            write_node(f, node, 1, stats)
 
-    nailed = sum(func_tot.values())
+    nailed = sum(n.total for n in root.values())
     print("[INFO] 已写出 %s" % out_path)
-    print("[INFO] 函数=%d 行条目=%d 未映射地址=%d 内核样本覆盖率=%.1f%%"
-          % (len(func_tot), sum(len(v) for v in func_lines.values()), unmapped,
+    print("[INFO] 函数=%d 行条目=%d 嵌套内联调用点=%d 未映射地址=%d 内核样本覆盖率=%.1f%%"
+          % (len(root), stats["body_lines"], stats["nested_callsites"], unmapped,
              100.0 * nailed / max(n_kern, 1)))
-    print("[INFO] 热点 Top5: " + ", ".join("%s(%d)" % (n[:24], c) for n, c in func_tot.most_common(5)))
+    hot = sorted(root.items(), key=lambda kv: -kv[1].total)[:5]
+    print("[INFO] 热点 Top5: " + ", ".join("%s(%d)" % (n[:24], nd.total) for n, nd in hot))
+
+    profdata = os.path.join(tc, "llvm-profdata")
+    if os.path.isfile(profdata) and os.access(profdata, os.X_OK):
+        r = subprocess.run([profdata, "show", "--sample", "--topn=10", out_path],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.stderr.write(r.stdout + r.stderr)
+            sys.exit("[ERROR] llvm-profdata show 校验失败（exit %d）" % r.returncode)
+        print("[INFO] llvm-profdata show --sample 校验通过（LLVM 原生解析）")
+    else:
+        print("[WARN] 未找到 llvm-profdata，跳过语法校验")
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
