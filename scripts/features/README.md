@@ -1,5 +1,4 @@
 # 功能模块清单
-| Android binder | features/android.sh | 无（始终执行） | binder_debug 零开销快速路径（unlikely + noinline 慢路径）；binder_alloc_debug 已是宏 |
 
 每个功能一个脚本：scripts/features/<name>.sh
 资产目录：other_patch/<name>/
@@ -17,6 +16,7 @@ apply_patches.sh：428 → 217 → 73 行；剩余内容为调用顺序与状态
 | 补丁仓预取 | features/prefetch.sh | 无（按 SUSFS/LZ4KD 条件启动同步） | 原 35-76；缓存目录/sync_repo 并行 wait/SUSFS release 对齐随块；变量经 /tmp/prefetch_state.env 回传主脚本 |
 | SUSFS | features/susfs.sh | SUSFS_ENABLE | 预取/release 对齐见 features/prefetch.sh（共用并行 wait） |
 | LZ4KD | features/lz4kd.sh | LZ4KD_ENABLE | 预取见 features/prefetch.sh |
+| Android binder | features/android.sh | 无（始终执行） | binder_debug 零开销快速路径（unlikely + noinline 慢路径）；binder_alloc_debug 已是宏 |
 | lz4/zstd | features/lz4zstd.sh | LZ4ZSTD_ENABLE（默认 true） | 原块 178-240；lz4accel 拉取、002-zstd 过滤随块搬迁 |
 | Droidspaces | features/droidspaces.sh | DROIDSPACES_ENABLE | false 跳过，standard/extend 生效 |
 | ADIOS | features/adios.sh | ADIOS_ENABLE（默认 true） | — |

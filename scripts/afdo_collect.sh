@@ -11,8 +11,9 @@
 #   多份输入会按各自样本量加权合并；把同一份传两次即可让它权重翻倍。
 #
 #   设备采样命令（推荐纯内核态高效采样；DWARF 内联栈由 perf2afdo.py 自动还原，
-#   无需 --call-graph fp，体积小 10 倍且零丢包）:
-#     simpleperf record -e cpu-cycles:k -a -f 4000 --duration 180 -o /data/local/tmp/perf.data
+#   无需 --call-graph fp，体积小 10 倍且零丢包；高负载 8 核下 -f 2000 体积更精简、
+#   零丢包且 240 秒即可收齐 150 万～250 万黄金样本）:
+#     simpleperf record -e cpu-cycles:k -a -f 2000 --duration 240 -o /data/local/tmp/perf.data
 #
 # 前提:
 #   已用 afdo_mode=generate 构建；vmlinux 自动存到

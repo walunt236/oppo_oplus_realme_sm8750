@@ -91,7 +91,8 @@ done
 # 只优化 lib/、crypto/ 的设计，也是升级 Clang 版本的风险源。Polly 现仅由
 # build_kernel.sh 的 O3_SELECTIVE 在 lib/ 与 crypto/ 局部启用。
 
-# mm_kvmalloc：vendor 依赖补丁，保持应用（#59 卡开机根因已定位为 UBSAN_TRAP=n
+# mm_kvmalloc：上游 mm/util.c 延迟优化补丁（清除大页试探的 __GFP_DIRECT_RECLAIM，
+# 避免阻塞式直接回收卡顿），保持应用（#59 卡开机根因已定位为 UBSAN_TRAP=n
 # 触发 include/linux/sched.h:1205 in_ubsan 字段、破坏 task_struct KMI，与 mm_slab 无关）。
 # mm_slab.patch：Phase 1B 实测负收益（全局 SLAB_HWCACHE_ALIGN 把 16B/32B 小对象与
 # vmap_area 等强拉到 64B/128B），已在 Phase 1B 正式移除。
