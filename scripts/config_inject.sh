@@ -70,7 +70,7 @@ fi
 
 cat "$GITHUB_WORKSPACE/configs/features/namespaces.config" >> "$DCFG"
 
-info "注入 Vendor 驱动符号 (UBSAN / KUNIT)..."
+info "配置 KUnit 与关闭 UBSAN..."
 grep -q "CFLAGS_configs.o := -D__IKCFG_BUILD" ./common/kernel/Makefile || \
   echo 'CFLAGS_configs.o := -D__IKCFG_BUILD_$(shell date +%s)' >> ./common/kernel/Makefile
 grep -q "CFLAGS_REMOVE_configs.o" ./common/kernel/Makefile || \
@@ -87,6 +87,13 @@ else
   info "memcomp 已启用，跳过 zram 补丁与源码调优"
 fi
 apply_patch_file "other_patch/damon/damon_reclaim_defaults.patch" /tmp/damon_reclaim.patch strict "DAMON_RECLAIM 默认参数补丁"
+
+# Phase 1A：先清掉 gki_defconfig 里与减负片段冲突的旧项，避免 Kconfig 顺序歧义
+sed -i -e '/^CONFIG_UBSAN/d' \
+       -e '/^CONFIG_INIT_STACK_ALL_ZERO=/d' \
+       -e '/^CONFIG_INIT_STACK_ALL_PATTERN=/d' \
+       -e '/^CONFIG_KFENCE_SAMPLE_INTERVAL=/d' \
+       -e '/^CONFIG_KFENCE_STATIC_KEYS=/d' "$DCFG"
 cat "$GITHUB_WORKSPACE/configs/features/ubsan_oem.config" >> "$DCFG"
 
 # cmdline 注入：必须插在 arch/arm64/kernel/setup.c 的 parse_early_param() 之前，

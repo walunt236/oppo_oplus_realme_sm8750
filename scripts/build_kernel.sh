@@ -77,7 +77,7 @@ make_defconfig() {
   [ -f out/usr/include/linux/unistd.h ] || die "out/usr/include 未生成，KSU preinit 将不可用"
 
   # 性能项是否真的落到最终 .config（defconfig 里的 "# ... is not set" 可能被 select）
-  for _c in INIT_ON_ALLOC_DEFAULT_ON SHUFFLE_PAGE_ALLOCATOR RANDOMIZE_KSTACK_OFFSET_DEFAULT PER_VMA_LOCK_STATS; do
+  for _c in INIT_ON_ALLOC_DEFAULT_ON SHUFFLE_PAGE_ALLOCATOR RANDOMIZE_KSTACK_OFFSET_DEFAULT PER_VMA_LOCK_STATS UBSAN INIT_STACK_ALL_ZERO ARM64_ERRATUM_843419; do
     if grep -q "^CONFIG_$_c=y" out/.config; then
       warn "$_c 仍为 y：性能优化未生效"
     else
@@ -136,6 +136,12 @@ if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]]; then
   grep -q '^# CONFIG_ZSWAP is not set' out/.config || die "memcomp 需要 CONFIG_ZSWAP=n"
 fi
 assert_config CONFIG_IOMMU_DEFAULT_DMA_LAZY "IOMMU 延迟刷新模式 (DMA_LAZY)"
+
+# Phase 1A 减负断言：UBSAN 关闭 / 自动栈清零关闭 / KFENCE 静态键零开销
+! grep -q '^CONFIG_UBSAN=y' out/.config || die "CONFIG_UBSAN 仍为 y，减负未生效"
+assert_config CONFIG_INIT_STACK_NONE "INIT_STACK_NONE (关闭自动栈清零)"
+assert_config CONFIG_KFENCE_STATIC_KEYS "KFENCE_STATIC_KEYS (静态键零开销)"
+grep -q '^CONFIG_KFENCE_SAMPLE_INTERVAL=0$' out/.config || die "CONFIG_KFENCE_SAMPLE_INTERVAL 未归零"
 
 
 # ABI 保护：task_struct 字段相关选项任何模式都不许关
@@ -415,6 +421,9 @@ if [ -f out/arch/arm64/boot/Image ]; then
   assert_ikcfg CONFIG_DEFAULT_FQ
   assert_ikcfg CONFIG_SECTION_MISMATCH_WARN_ONLY
   assert_ikcfg CONFIG_IOMMU_DEFAULT_DMA_LAZY
+  assert_ikcfg CONFIG_INIT_STACK_NONE
+  assert_ikcfg CONFIG_KFENCE_STATIC_KEYS
+  ! grep -q '^CONFIG_UBSAN=y' <<< "$IKCFG_TEXT" || die "Image 内嵌配置仍含 CONFIG_UBSAN=y，中止"
   grep -qF "CONFIG_LOCALVERSION=\"${LOCALVER:-}\"" <<< "$IKCFG_TEXT" || die "Image 内嵌 LOCALVERSION 与预期不符（期望 ${LOCALVER:-}），产物配置陈旧，中止"
   info "Image 内嵌配置校验通过"
 else
