@@ -697,7 +697,7 @@ diff --git a/lib/lz4/lz4.c b/lib/lz4/lz4.c
 new file mode 100644
 --- /dev/null	(revision b2497e4243461a835c25469028cd355bfc2e993f)
 +++ b/lib/lz4/lz4.c	(revision b2497e4243461a835c25469028cd355bfc2e993f)
-@@ -0,0 +1,3496 @@
+@@ -0,0 +1,3492 @@
 +/*
 +   LZ4 - Fast LZ compression algorithm
 +   Copyright (C) 2011-2023, Yann Collet.
@@ -2799,6 +2799,7 @@ new file mode 100644
 +		return result;
 +	}
 +}
++EXPORT_SYMBOL(LZ4_compress_fast_continue);
 +
 +/* Hidden debug function, to force-test external dictionary mode */
 +int LZ4_compress_forceExtDict(LZ4_stream_t *LZ4_dict, const char *source,
@@ -3928,13 +3929,8 @@ new file mode 100644
 +	if (lz4sd->prefixSize == 0) {
 +		/* The first call, no dictionary yet. */
 +		assert(lz4sd->extDictSize == 0);
-+#if defined(CONFIG_ARM64) && defined(CONFIG_KERNEL_MODE_NEON)
-+		result = LZ4_arm64_decompress_safe(source, dest, compressedSize,
-+						   maxOutputSize, false);
-+#else
 +		result = LZ4_decompress_safe(source, dest, compressedSize,
 +					     maxOutputSize);
-+#endif
 +		if (result <= 0)
 +			return result;
 +		lz4sd->prefixSize = (size_t)result;
@@ -10463,8 +10459,6 @@ deleted file mode 100644
 -#define LZ4_STATIC_ASSERT(c)	BUILD_BUG_ON(!(c))
 -
 -#endif
-Index: lib/lz4/lz4hc_compress.c
-===================================================================
 diff --git a/fs/f2fs/lz4armv8/lz4accel.h b/lib/lz4/lz4armv8/lz4accel.h
 rename from fs/f2fs/lz4armv8/lz4accel.h
 rename to lib/lz4/lz4armv8/lz4accel.h

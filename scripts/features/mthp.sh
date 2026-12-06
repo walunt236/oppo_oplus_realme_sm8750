@@ -3,11 +3,7 @@
 # 默认应用；当前 6.6.143 缺少该优化。
 set -euo pipefail
 
-WS=$GITHUB_WORKSPACE
-if [ -z "$WS" ]; then
-	WD=$(dirname "$0")
-	WS=$(cd "$WD/../.." && pwd)
-fi
+WS="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 export GITHUB_WORKSPACE="$WS"
 source "$WS/scripts/common.sh"
 

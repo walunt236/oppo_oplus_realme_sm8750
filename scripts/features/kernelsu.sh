@@ -19,7 +19,9 @@ link_ksu_kernel() {
 }
 
 ksu_commit_count() {
-  curl -sI --retry 3 --retry-delay 5 -H "Authorization: token ${GH_TOKEN:-}" "https://api.github.com/repos/$1/commits?sha=$2&per_page=1" | grep -i "link:" | sed -n 's/.*page=\([0-9]*\)>; rel="last".*/\1/p' || true
+  local auth=()
+  [ -n "${GH_TOKEN:-}" ] && auth=(-H "Authorization: token $GH_TOKEN")
+  curl -sI --retry 3 --retry-delay 5 "${auth[@]}" "https://api.github.com/repos/$1/commits?sha=$2&per_page=1" | grep -i "link:" | sed -n 's/.*page=\([0-9]*\)>; rel="last".*/\1/p' || true
 }
 
 cd "$WS/kernel_workspace"
@@ -47,11 +49,8 @@ if [[ "$KSU_TYPE" == "sukisu" || "$KSU_TYPE" == "resukisu" ]]; then
     warn "ReSukiSU 提交数获取失败，版本号降级为基线"
   fi
   KSU_VERSION=$((KSU_COMMITS + 30700))
-  if [[ "$KSU_VERSION" == "0" ]]; then
-    warn "ReSukiSU 版本号计算失败，版本号降级为 0"
-  fi
-  echo "KSUVER=$KSU_VERSION" >> "$GITHUB_ENV"
-  echo "ksuver=$KSU_VERSION" >> "$GITHUB_OUTPUT"
+  echo "KSUVER=$KSU_VERSION" >> "${GITHUB_ENV:-/dev/null}"
+  echo "ksuver=$KSU_VERSION" >> "${GITHUB_OUTPUT:-/dev/null}"
 elif [[ "$KSU_TYPE" == "ksunext" ]]; then
   info "配置 KernelSU Next..."
   sync_repo "https://github.com/pershoot/KernelSU-Next.git" KernelSU-Next dev-susfs

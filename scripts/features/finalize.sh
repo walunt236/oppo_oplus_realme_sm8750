@@ -53,16 +53,10 @@ if [ -z "$UNICODE_PATCH" ]; then
 fi
 if [ -n "$UNICODE_PATCH" ]; then
   info "匹配到 Unicode 防检测路径补丁: $UNICODE_PATCH"
-  sed -i 's/\r$//' "$UNICODE_PATCH"
-  patch -p1 --forward -f < "$UNICODE_PATCH" || warn "Unicode 补丁应用失败，继续..."
+  tr -d '\r' < "$UNICODE_PATCH" > /tmp/unicode_bypass.patch
+  patch -p1 --forward -f < /tmp/unicode_bypass.patch || warn "Unicode 补丁应用失败，继续..."
+  rm -f /tmp/unicode_bypass.patch
 fi
-
-if [ -f "lib/Makefile" ]; then
-  grep -q '^CFLAGS_lz4.o += -O3' lib/Makefile || echo 'CFLAGS_lz4.o += -O3' >> lib/Makefile
-  grep -q '^CFLAGS_lz4hc.o += -O3' lib/Makefile || echo 'CFLAGS_lz4hc.o += -O3' >> lib/Makefile
-fi
-
-git -C "$GITHUB_WORKSPACE/kernel_workspace/common" checkout -- drivers/dma-buf/dma-buf.c 2>/dev/null || true
 
 count_rejs "Unicode/收尾"
 

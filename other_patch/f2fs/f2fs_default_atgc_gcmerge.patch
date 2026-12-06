@@ -1,13 +1,26 @@
 --- a/fs/f2fs/super.c
 +++ b/fs/f2fs/super.c
-@@ -4630,6 +4630,10 @@
- 						sizeof(raw_super->uuid));
+@@ -1424,6 +1424,9 @@
+ 	if (test_opt(sbi, ATGC) && f2fs_lfs_mode(sbi)) {
+ 		f2fs_err(sbi, "LFS is not compatible with ATGC");
+ 		return -EINVAL;
+ 	}
++	/* 默认启用 ATGC（仅非 LFS 模式，避免破坏 mode=lfs 挂载） */
++	if (!f2fs_lfs_mode(sbi))
++		set_opt(sbi, ATGC);
  
- 	default_options(sbi, false);
-+
-+	/* 默认启用 ATGC 与 GC_MERGE，不依赖 ROM 的 fstab 挂载参数 */
-+	set_opt(sbi, ATGC);
+ 	if (f2fs_is_readonly(sbi) && test_opt(sbi, FLUSH_MERGE)) {
+ 		f2fs_err(sbi, "FLUSH_MERGE not compatible with readonly mode");
+@@ -2187,6 +2190,8 @@
+ 	if (!remount) {
+ 		set_opt(sbi, READ_EXTENT_CACHE);
+ 		clear_opt(sbi, DISABLE_CHECKPOINT);
+ 
+ 		if (f2fs_hw_support_discard(sbi) || f2fs_hw_should_discard(sbi))
+ 			set_opt(sbi, DISCARD);
+ 	}
++	/* 默认启用 GC_MERGE（放在 default_options 中，remount 仍保留；显式 nogc_merge 可覆盖） */
 +	set_opt(sbi, GC_MERGE);
- 	/* parse mount options */
- 	options = kstrdup((const char *)data, GFP_KERNEL);
- 	if (data && !options) {
+ 
+ 	if (f2fs_sb_has_readonly(sbi))
+ 		F2FS_OPTION(sbi).active_logs = NR_CURSEG_RO_TYPE;

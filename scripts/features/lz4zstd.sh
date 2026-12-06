@@ -67,17 +67,17 @@ LZ4_REJ=$(find lib -name "*.rej" 2>/dev/null | wc -l)
 if grep -rqs "lz4_decompress_asm" lib/lz4/; then
   info "lz4 ARMv8 解压加速已接线（补丁残留 ${LZ4_REJ} 个 reject）"
 else
-  warn "lz4 加速未接线：001-lz4.patch 的关键改动没有落上"
+  die "lz4 加速未接线：lz4_1.10_neon.patch 的关键改动没有落上"
 fi
 if [ "$LZ4_REJ" -gt 0 ]; then
   warn "lz4/zstd 补丁有 ${LZ4_REJ} 个 hunk 未应用，明细见 /tmp/lz4_patch.log"
   grep -aE "error:|FAILED" /tmp/lz4_patch.log 2>/dev/null | head -3 || true
 fi
 
-if [ -f lib/lz4/lz4armv8/lz4armv8.S ] && [ -f lib/zstd/zstd_common_module.c ] && [ -s lib/lz4/lz4armv8/lz4accel.c ] && [ -s lib/lz4/lz4armv8/lz4accel.h ]; then
-  info "lz4 NEON 解压 + zstd 就位"
+if [ -f lib/lz4/lz4armv8/lz4armv8.S ] && grep -qE 'ZSTD_VERSION_MINOR[[:space:]]+5' include/linux/zstd_lib.h 2>/dev/null && [ -s lib/lz4/lz4armv8/lz4accel.c ] && [ -s lib/lz4/lz4armv8/lz4accel.h ]; then
+  info "lz4 NEON 解压 + zstd 1.5.x 就位"
 else
-  error "lz4/zstd 补丁未生效（lz4armv8.S/zstd 缺失），中止构建"
+  error "lz4/zstd 补丁未生效（lz4armv8.S/zstd 1.5 缺失），中止构建"
   exit 1
 fi
 

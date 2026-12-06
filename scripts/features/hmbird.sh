@@ -27,11 +27,12 @@ if [ -z "$OVERWRITER_PATCH" ]; then
   error "Overwriter 补丁未找到"
   exit 1
 fi
-sed -i 's/\r$//' "$OVERWRITER_PATCH"
-patch -p1 -F 3 -f < "$OVERWRITER_PATCH" || {
+tr -d '\r' < "$OVERWRITER_PATCH" > /tmp/overwriter.patch
+patch -p1 -F 3 -f < /tmp/overwriter.patch || {
   error "Overwriter 补丁应用失败"
   exit 1
 }
+rm -f /tmp/overwriter.patch
 
 if [ -f "./drivers/of/overwriter/overwrite_configs/convert_configs.sh" ]; then
   chmod +x ./drivers/of/overwriter/overwrite_configs/convert_configs.sh
@@ -47,11 +48,12 @@ if [ -z "$HMBIRD_CFG" ]; then
   error "Hmbird Defconfig 补丁未找到"
   exit 1
 fi
-sed -i 's/\r$//' "$HMBIRD_CFG"
-patch -p1 -F 3 -f < "$HMBIRD_CFG" || {
+tr -d '\r' < "$HMBIRD_CFG" > /tmp/hmbird_config.patch
+patch -p1 -F 3 -f < /tmp/hmbird_config.patch || {
   error "Hmbird Defconfig 补丁应用失败"
   exit 1
 }
+rm -f /tmp/hmbird_config.patch
 
 # disable_cache_hot_buddy 已移除：vendor 6.6.143 的 CACHE_HOT_BUDDY 默认就是 true，
 # 该补丁改成 false 后又会 sched.sh 的 sed 改回 true（净效果 = 无操作），故不再应用。
@@ -68,11 +70,11 @@ patch -p1 -F 3 -f < "$HMBIRD_CFG" || {
 # （拥塞 20→6ms、min_fsync_blocks 8→20、urgent sleep 500→50ms），此处不再重复应用。
 # 11 个小补丁已固化到 other_patch/wild/（防上游删改分支导致构建静默退化），
 # overwriter / hmbird_config 仍从 $WILD_DIR 读取。
-for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch increase_ext4_default_commit_age int_sqrt increase_sk_mem_packets minimise_wakeup_time reduce_freeze_timeout silence_irq_cpu_logspam silence_system_logspam; do
-  if patch -p1 --forward -f < "$GITHUB_WORKSPACE/other_patch/wild/$p.patch" >/dev/null 2>&1; then
+for p in optimized_mem_operations file_struct_8bytes_align reduce_cache_pressure mem_opt_prefetch increase_ext4_default_commit_age increase_sk_mem_packets minimise_wakeup_time reduce_freeze_timeout silence_irq_cpu_logspam silence_system_logspam; do
+  if patch -p1 --forward -f < "$GITHUB_WORKSPACE/other_patch/wild/$p.patch" > "/tmp/hmbird_${p}.log" 2>&1; then
     info "[HMBIRD] 已应用 $p"
   else
-    warn "[HMBIRD] $p 应用失败或已存在，跳过"
+    warn "[HMBIRD] $p 应用失败或已存在，跳过（明细 /tmp/hmbird_${p}.log）"
   fi
 done
 # EnablePOLLY.patch 已移除：它给顶级 Makefile 全内核强开 Polly（-fvectorize -funroll-loops
@@ -95,6 +97,6 @@ for p in mm_kvmalloc mm_slab; do
   fi
 done
 grep -q 'Embrace davem' mm/slab_common.c && info "[HMBIRD] mm_slab 校验通过" || warn "[HMBIRD] mm_slab 未生效"
-grep -q '__GFP_DIRECT_RECLAIM' mm/util.c && info "[HMBIRD] mm_kvmalloc 校验通过" || warn "[HMBIRD] mm_kvmalloc 未生效"
+grep -q 'kmalloc_flags &= ~__GFP_DIRECT_RECLAIM' mm/util.c && info "[HMBIRD] mm_kvmalloc 校验通过" || warn "[HMBIRD] mm_kvmalloc 未生效"
 
 # ---- 原块结束 ----

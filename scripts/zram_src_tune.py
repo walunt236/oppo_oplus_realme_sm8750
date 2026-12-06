@@ -33,10 +33,10 @@ def build_snippets(marker):
 
 /* 开机首次 disksize 下限（MB）：厂商脚本在本机型硬编码 4GB，
  * 首次初始化时抬到 zram_boot_min_mb；之后用户自行调整不再干预。 */
-static unsigned int zram_boot_min_mb = 6144;
+static unsigned int zram_boot_min_mb = @@MIN_MB@@;
 module_param(zram_boot_min_mb, uint, 0644);
 static bool zram_boot_min_applied;
-static const char zram_tune_rev[] = "@@MARKER@@";'''.replace("@@MARKER@@", marker)
+static const char zram_tune_rev[] = "@@MARKER@@";'''.replace("@@MIN_MB@@", str(MIN_MB)).replace("@@MARKER@@", marker)
 
     clamp_add = r'''	/* 首次初始化强制不低于 zram_boot_min_mb（同时输出调优版本标记） */
 	if (!zram_boot_min_applied && zram_boot_min_mb) {
@@ -51,8 +51,8 @@ static const char zram_tune_rev[] = "@@MARKER@@";'''.replace("@@MARKER@@", marke
 	}
 '''
     maxpages_new = ("#define ZRAM_AUTO_RECOMP_MAX_PAGES\t8192\n"
-                    "/* 内存压力低于 5% 时不重压缩，避免空转烧 CPU */\n"
-                    "#define ZRAM_AUTO_RECOMP_PSI_LOW\t500")
+                    "/* 内存压力低于 5% 时不重压缩（单位 FIXED_1=2048/1%），避免空转烧 CPU */\n"
+                    "#define ZRAM_AUTO_RECOMP_PSI_LOW\t(5 * FIXED_1)")
     huge_add = r'''			/* 已用次级算法压缩过，跳过以免每轮重复解压 */
 			if (zram_get_priority(zram, index) >= prio)
 				goto next;
@@ -73,9 +73,14 @@ def main():
     marker = "zram-tune:" + rev
     globals_add, clamp_add, maxpages_new, huge_add = build_snippets(marker)
 
-    s = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as fp:
+        s = fp.read()
+    genv = os.environ.get("GITHUB_ENV")
     if "zram_boot_min_mb" in s:
-        print("[INFO] zram 源码已调整，跳过")
+        if genv:
+            with open(genv, "a", encoding="utf-8") as f:
+                f.write("ZRAM_TUNE_REV=%s\n" % marker)
+        print("[INFO] zram 源码已调整，跳过（保留标记 %s）" % marker)
         return 0
 
     n = 0
@@ -103,9 +108,9 @@ def main():
         n += cnt
     if n < 8:
         print("[WARN] zram 源码仅匹配到 %d 处（预期 8+），上游可能变化" % n)
-    open(path, "w", encoding="utf-8").write(s)
+    with open(path, "w", encoding="utf-8", newline="\n") as fp:
+        fp.write(s)
 
-    genv = os.environ.get("GITHUB_ENV")
     if genv:
         with open(genv, "a", encoding="utf-8") as f:
             f.write("ZRAM_TUNE_REV=%s\n" % marker)

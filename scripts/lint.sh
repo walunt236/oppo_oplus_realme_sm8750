@@ -25,13 +25,19 @@ for f in scripts/*.py; do
   fi
 done
 
-# 2) CRLF：在 Windows 上编辑过的脚本/配置，到 Linux runner 上会直接失败或行号偏移
+# 2) CRLF：在 Windows 上编辑过的脚本/配置/补丁，到 Linux runner 上会直接失败或行号偏移
 for f in scripts/*.sh scripts/features/*.sh scripts/build.env scripts/*.py ak3_overlay/anykernel.sh .github/workflows/*.yml configs/features/*.config; do
   if grep -q $'\r' "$f" 2>/dev/null; then
     echo "[lint][ERROR] $f 含 CRLF 行尾"
     fail=1
   fi
 done
+while IFS= read -r -d '' f; do
+  if grep -q $'\r' "$f" 2>/dev/null; then
+    echo "[lint][ERROR] $f 含 CRLF 行尾"
+    fail=1
+  fi
+done < <(find other_patch -type f -name '*.patch' -print0)
 
 # 3) heredoc 定界符必须顶格且无尾部空格闭合
 if ! python3 - << 'PYEOF'

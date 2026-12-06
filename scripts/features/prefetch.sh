@@ -16,6 +16,7 @@ fi
 # 原块在 set -u 下依赖工作流环境；独立运行时使用与主流程一致的默认值
 SUSFS_ENABLE="${SUSFS_ENABLE:-false}"
 LZ4KD_ENABLE="${LZ4KD_ENABLE:-false}"
+LZ4ZSTD_ENABLE="${LZ4ZSTD_ENABLE:-true}"
 KSU_TYPE="${KSU_TYPE:-none}"
 
 # ---- 原块开始（apply_patches.sh 原第 35-76 行，原样搬迁，勿改） ----
@@ -32,7 +33,9 @@ if [[ "$SUSFS_ENABLE" == "true" && "$KSU_TYPE" != "none" ]]; then
   export SUSFS_BRANCH
   sync_repo "${SUSFS_REPO:-https://gitlab.com/simonpunk/susfs4ksu.git}" "$SUSFS_CACHE_DIR" "$SUSFS_BRANCH" || true &
 fi
-sync_repo "https://github.com/mrcxlinux/kernel_patches.git" "$ZRAM_CACHE_DIR" || true &
+if [[ "$LZ4ZSTD_ENABLE" == "true" ]]; then
+  sync_repo "https://github.com/mrcxlinux/kernel_patches.git" "$ZRAM_CACHE_DIR" || true &
+fi
 if [[ "$LZ4KD_ENABLE" == "true" ]]; then
   sync_repo "https://github.com/ShirkNeko/SukiSU_patch.git" "$SUKI_CACHE_DIR" || true &
 fi
@@ -40,7 +43,7 @@ sync_repo "https://github.com/WildKernels/kernel_patches.git" "$WILD_DIR" || tru
 wait
 
 # release 模式下，SUSFS 补丁必须与 KernelSU 发布同期，否则会大面积 reject。
-if [[ "$KSU_TYPE" == "ksu" && "${KSU_CHANNEL:-main}" == "release" && -n "${KSU_TAG_DATE:-}" ]]; then
+if [[ "$SUSFS_ENABLE" == "true" && "$KSU_TYPE" == "ksu" && "${KSU_CHANNEL:-main}" == "release" && -n "${KSU_TAG_DATE:-}" ]]; then
   SUSFS_ERA_SHA=$(curl -sL --retry 3 --retry-delay 5 --retry-all-errors --max-time 20 \
     "${SUSFS_API:-https://gitlab.com/api/v4/projects/simonpunk%2Fsusfs4ksu}/repository/commits?ref_name=${SUSFS_BRANCH}&until=${KSU_TAG_DATE}&per_page=1" 2>/dev/null \
     | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' | head -1)
@@ -52,7 +55,9 @@ if [[ "$KSU_TYPE" == "ksu" && "${KSU_CHANNEL:-main}" == "release" && -n "${KSU_T
     warn "SUSFS 同期提交检出失败，将使用分支最新（可能与 release 不兼容）"
   fi
 fi
-[ -d "$ZRAM_CACHE_DIR/.git" ] || die "zram_patches 预取失败（克隆失败且无本地缓存）"
+if [[ "$LZ4ZSTD_ENABLE" == "true" ]] && [ ! -d "$ZRAM_CACHE_DIR/.git" ]; then
+  die "zram_patches 预取失败（克隆失败且无本地缓存）"
+fi
 [ -d "$WILD_DIR/.git" ] || die "wild_patches 预取失败（克隆失败且无本地缓存）"
 if [[ "$SUSFS_ENABLE" == "true" && "$KSU_TYPE" != "none" ]] && [ ! -d "$SUSFS_CACHE_DIR/.git" ]; then
   die "susfs4ksu 预取失败（克隆失败且无本地缓存）"

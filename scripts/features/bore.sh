@@ -6,7 +6,7 @@ WS="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 export GITHUB_WORKSPACE="$WS"
 source "$WS/scripts/common.sh"
 
-if [[ "${BORE_ENABLE:-false}" != "true" ]]; then
+if [[ "${BORE_ENABLE:-true}" != "true" ]]; then
   info "[BORE] 未启用，跳过"
   exit 0
 fi
@@ -17,10 +17,16 @@ PATCH_DIR="$WS/other_patch/bore"
 cd "$COMMON" || die "[BORE] 无法进入内核目录: $COMMON"
 
 info "[BORE] 应用 7.0.0 补丁 + 7.0.1r2 审计修复..."
-patch -p1 -N -F 3 < "$PATCH_DIR/bore-7.0.0.patch" > /tmp/bore.log 2>&1 || true
-if grep -q "FAILED" /tmp/bore.log; then
-  warn "[BORE] 有 hunk 失败（非致命，继续构建）：$(grep -E 'FAILED|Hunk' /tmp/bore.log | head -5 | tr '\n' ' ')"
+if ! patch -p1 -N -t -F 3 < "$PATCH_DIR/bore-7.0.0.patch" > /tmp/bore.log 2>&1; then
+  if grep -q "FAILED" /tmp/bore.log; then
+    grep -E 'FAILED|Hunk' /tmp/bore.log | head -10 || true
+    die "[BORE] 关键补丁存在失败 hunk，中止构建以防 KABI/空指针 panic"
+  fi
 fi
+grep -q 'ANDROID_KABI_USE(1, struct bore_ctx \*bore)' include/linux/sched.h \
+  || die "[BORE] include/linux/sched.h 未命中 KABI 槽位 1，中止构建"
+grep -q 'sched_init_bore();' kernel/sched/core.c \
+  || die "[BORE] kernel/sched/core.c 缺少 sched_init_bore() 调用，中止构建"
 # 完全体：sched_bore=1，开机即接管（用户确认此默认可开机）
 if [ -f kernel/sched/bore.c ] && grep -q "sched_bore.*= 0;" kernel/sched/bore.c; then
   sed -i "s/^\(u8 \+__read_mostly \+sched_bore \+=\) 0;/\1 1;/" kernel/sched/bore.c
@@ -86,10 +92,40 @@ new_count = '''static inline u32 count_children_upto2(struct task_struct *p)
 def fix_bore_c(s):
     s = re.sub(r'static inline u32 count_children_upto2\(struct task_struct \*p\) \{.*?\n\}',
                new_count, s, count=1, flags=re.S)
-    s = s.replace("\tctx->burst_time    = 0;\n\tctx->stop_update   = false;",
-                  "\tctx->burst_time    = 0;\n\tctx->credit_sleep  = 0;\n\tctx->stop_update   = false;", 1)
-    s = s.replace("\tfor (int i = 1; i <= BURST_CACHE_SAMPLE_LIMIT; i++)",
-                  "\tbore_reciprocal_lut[0] = 0;\n\tfor (int i = 1; i <= BURST_CACHE_SAMPLE_LIMIT; i++)", 1)
+    if "ctx->credit_sleep  = 0;" not in s:
+        s = s.replace("\tctx->burst_time    = 0;\n\tctx->stop_update   = false;",
+                      "\tctx->burst_time    = 0;\n\tctx->credit_sleep  = 0;\n\tctx->stop_update   = false;", 1)
+    if "bore_reciprocal_lut[0] = 0;" not in s:
+        s = s.replace("\tfor (int i = 1; i <= BURST_CACHE_SAMPLE_LIMIT; i++)",
+                      "\tbore_reciprocal_lut[0] = 0;\n\tfor (int i = 1; i <= BURST_CACHE_SAMPLE_LIMIT; i++)", 1)
+    # 跨核迁移且 (s64)slept <= 0 时也必须清零 credit_sleep，避免下次唤醒复用陈旧时间戳
+    s = s.replace(
+        "\tslept = rq_clock(task_rq(p)) - p->se.bore->credit_sleep;\n"
+        "\t\tif ((s64)slept > 0) {\n"
+        "\t\t\tp->se.bore->credit_sleep = 0;\n"
+        "\t\t\tcredit = slept < cap ? slept : cap;",
+        "\tslept = rq_clock(task_rq(p)) - p->se.bore->credit_sleep;\n"
+        "\t\tp->se.bore->credit_sleep = 0;\n"
+        "\t\tif ((s64)slept > 0) {\n"
+        "\t\t\tcredit = slept < cap ? slept : cap;",
+        1,
+    )
+    # 动态切换 sched_bore 时遍历所有线程，避免非主线程残留旧权重
+    s = s.replace(
+        "static void readjust_all_task_weights(void) {\n"
+        "\tstruct task_struct *task;\n"
+        "\tstruct rq *rq;\n"
+        "\tstruct rq_flags rf;\n\n"
+        "\tscoped_guard(write_lock_irq, &tasklist_lock)\n"
+        "\tfor_each_process(task) {",
+        "static void readjust_all_task_weights(void) {\n"
+        "\tstruct task_struct *g, *task;\n"
+        "\tstruct rq *rq;\n"
+        "\tstruct rq_flags rf;\n\n"
+        "\tscoped_guard(write_lock_irq, &tasklist_lock)\n"
+        "\tfor_each_process_thread(g, task) {",
+        1,
+    )
     return s
 
 def fix_fair_c(s):

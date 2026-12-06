@@ -5,13 +5,13 @@ source "$(dirname "$0")/common.sh"
 cd "$GITHUB_WORKSPACE/kernel_workspace"
 DCFG="./common/arch/arm64/configs/gki_defconfig"
 
-if [[ "$SUSFS_ENABLE" == "true" && "$KSU_TYPE" != "none" ]]; then
+if [[ "${SUSFS_ENABLE:-false}" == "true" && "${KSU_TYPE:-none}" != "none" ]]; then
   cat "$GITHUB_WORKSPACE/configs/features/ksu_susfs.config" >> "$DCFG"
 else
   echo "CONFIG_KSU_SUSFS=n" >> "$DCFG"
 fi
 
-if [[ "$KSU_TYPE" != "none" ]]; then
+if [[ "${KSU_TYPE:-none}" != "none" ]]; then
   echo "CONFIG_KSU=y" >> "$DCFG"
 else
   echo "CONFIG_KSU=n" >> "$DCFG"
@@ -19,17 +19,20 @@ fi
 
 cat "$GITHUB_WORKSPACE/configs/features/tmpfs.config" >> "$DCFG"
 
-if [[ "$LZ4KD_ENABLE" == "true" ]]; then
+if [[ "${LZ4KD_ENABLE:-true}" == "true" ]]; then
   cat "$GITHUB_WORKSPACE/configs/features/lz4kd.config" >> "$DCFG"
 fi
 
 if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]]; then
   cat "$GITHUB_WORKSPACE/configs/features/memcomp.config" >> "$DCFG"
+  # 同步 Kconfig 默认压缩算法，避免 /proc/config.gz 与 cmdline 不一致
+  sed -i '/^CONFIG_MEMCOMP_DEFAULT_COMPRESSOR=/d' "$DCFG"
+  echo "CONFIG_MEMCOMP_DEFAULT_COMPRESSOR=\"${MEMCOMP_COMPRESSOR:-zstd}\"" >> "$DCFG"
   # memcomp 与 zram/zswap 互斥，强制关闭
   sed -i -E '/^CONFIG_ZRAM/d;/^CONFIG_ZSWAP/d;/^# CONFIG_ZRAM/d;/^# CONFIG_ZSWAP/d' "$DCFG"
   echo "# CONFIG_ZRAM is not set" >> "$DCFG"
   echo "# CONFIG_ZSWAP is not set" >> "$DCFG"
-  info "memcomp 已启用（ZRAM/ZSWAP 强制关闭）"
+  info "memcomp 已启用（compressor=${MEMCOMP_COMPRESSOR:-zstd}，ZRAM/ZSWAP 强制关闭）"
 else
   cat "$GITHUB_WORKSPACE/configs/features/zram.config" >> "$DCFG"
 fi
@@ -59,7 +62,7 @@ cat "$GITHUB_WORKSPACE/configs/features/misc_toggles.config" >> "$DCFG"
 
 cat "$GITHUB_WORKSPACE/configs/features/kernel_tunables.config" >> "$DCFG"
 
-if [[ "$RCU_NOCB_ENABLE" == "true" ]]; then
+if [[ "${RCU_NOCB_ENABLE:-true}" == "true" ]]; then
   info "开启 RCU_NOCB_CPU..."
   cat "$GITHUB_WORKSPACE/configs/features/rcu.config" >> "$DCFG"
   info "RCU_LAZY 默认启用"
@@ -73,21 +76,28 @@ grep -q "CFLAGS_configs.o := -D__IKCFG_BUILD" ./common/kernel/Makefile || \
 grep -q "CFLAGS_REMOVE_configs.o" ./common/kernel/Makefile || \
   echo 'CFLAGS_REMOVE_configs.o := -flto=thin -fsplit-lto-unit' >> ./common/kernel/Makefile
 
-apply_patch_file "other_patch/zram/zram_recomp_default.patch" /tmp/zram_recomp.patch strict "zram 多级压缩补丁"
-# zram 源码级调整：开机首次 disksize 不低于 6GB + 重压缩按绝对占用判断
-if [ -f ./common/drivers/block/zram/zram_drv.c ]; then
-  python3 "$GITHUB_WORKSPACE/scripts/zram_src_tune.py" ./common/drivers/block/zram/zram_drv.c ||     warn "zram 源码调整失败（不影响构建，行为保持上游）"
+if [[ "${MEMCOMP_ENABLE:-false}" != "true" ]]; then
+  apply_patch_file "other_patch/zram/zram_recomp_default.patch" /tmp/zram_recomp.patch strict "zram 多级压缩补丁"
+  # zram 源码级调整：开机首次 disksize 不低于 6GB + 重压缩按绝对占用判断
+  if [ -f ./common/drivers/block/zram/zram_drv.c ]; then
+    python3 "$GITHUB_WORKSPACE/scripts/zram_src_tune.py" ./common/drivers/block/zram/zram_drv.c || \
+      warn "zram 源码调整失败（不影响构建，行为保持上游）"
+  fi
+else
+  info "memcomp 已启用，跳过 zram 补丁与源码调优"
 fi
 apply_patch_file "other_patch/damon/damon_reclaim_defaults.patch" /tmp/damon_reclaim.patch strict "DAMON_RECLAIM 默认参数补丁"
 cat "$GITHUB_WORKSPACE/configs/features/ubsan_oem.config" >> "$DCFG"
 
-# cmdline 注入
-info "对 init/main.c 注入 cmdline..."
+# cmdline 注入：必须插在 arch/arm64/kernel/setup.c 的 parse_early_param() 之前，
+# 否则 kasan=off / init_on_alloc=0 / skew_tick=0 / loglevel=3 / random.trust_cpu=on 等
+# early_param 会因 parse_early_param() 的一次性 done 守卫而被静默忽略。
+info "对 arch/arm64/kernel/setup.c 注入 cmdline..."
 cd common
-TARGET_MAIN="init/main.c"
+TARGET_SETUP="arch/arm64/kernel/setup.c"
 
-if [ ! -f "$TARGET_MAIN" ]; then
-  error "无法定位内核入口文件 $TARGET_MAIN"
+if [ ! -f "$TARGET_SETUP" ]; then
+  error "无法定位架构入口文件 $TARGET_SETUP"
   exit 1
 fi
 
@@ -104,15 +114,14 @@ if [[ "${MEMCOMP_ENABLE:-false}" == "true" ]]; then
 fi
 BOOT_CMDLINE_EXTRA=" schedstats=disable panic=30 page_alloc.shuffle=0 cryptomgr.notests rcutree.blimit=1024 workqueue.power_efficient=1 skew_tick=0 random.trust_cpu=on kfence.sample_interval=0 loglevel=3 transparent_hugepage=${THP_MODE} kasan=off init_on_alloc=0${MEMCOMP_CMDLINE}"
 
-# 幂等：已经注入过就跳过，避免重复执行时追加第二行
-if ! grep -q "strlcat.*boot_command_line" "$TARGET_MAIN"; then
-  sed -i "/setup_arch(&command_line);/a \\    strlcat(boot_command_line, \"${BOOT_CMDLINE_EXTRA}\", sizeof(boot_command_line));" "$TARGET_MAIN"
-fi
+# 幂等替换：重复执行时先移除旧注入行再按当前参数重新插入
+sed -i '/strlcat(boot_command_line, /d' "$TARGET_SETUP"
+sed -i "/parse_early_param();/i \\	strlcat(boot_command_line, \"${BOOT_CMDLINE_EXTRA}\", sizeof(boot_command_line));" "$TARGET_SETUP"
 
-if grep -q "strlcat.*boot_command_line" "$TARGET_MAIN"; then
-  info "cmdline 注入成功（transparent_hugepage=${THP_MODE}${MEMCOMP_DESC}）"
+if grep -q "strlcat(boot_command_line," "$TARGET_SETUP"; then
+  info "cmdline 注入成功（parse_early_param 前，transparent_hugepage=${THP_MODE}${MEMCOMP_DESC}）"
 else
-  error "cmdline 注入失败"
+  error "cmdline 注入失败（未命中 parse_early_param 锚点）"
   exit 1
 fi
 
@@ -121,9 +130,9 @@ cd "$GITHUB_WORKSPACE/kernel_workspace"
 cat "$GITHUB_WORKSPACE/configs/features/netfilter.config" >> "$DCFG"
 
 # Droidspaces 配置块
-if [[ "$DROIDSPACES_ENABLE" != "false" ]]; then
+if [[ "${DROIDSPACES_ENABLE:-false}" != "false" ]]; then
   cat "$GITHUB_WORKSPACE/configs/features/droidspaces.config" >> "$DCFG"
-  if [[ "$DROIDSPACES_ENABLE" == "extend" ]]; then
+  if [[ "${DROIDSPACES_ENABLE:-false}" == "extend" ]]; then
     cat "$GITHUB_WORKSPACE/configs/features/droidspaces_extend.config" >> "$DCFG"
   fi
 fi
@@ -138,13 +147,11 @@ fi
 cd "$GITHUB_WORKSPACE/kernel_workspace"
 echo "CONFIG_LOCALVERSION_AUTO=y" >> ./common/arch/arm64/configs/gki_defconfig
 
-LOCALVER="-${KERNEL_SUFFIX}"
+LOCALVER="-${KERNEL_SUFFIX:-$KERNEL_SUFFIX_DEFAULT}"
 echo "LOCALVER=$LOCALVER" >> "$GITHUB_ENV"
 
 sed -i '/^CONFIG_LOCALVERSION=/d' ./common/arch/arm64/configs/gki_defconfig
 echo "CONFIG_LOCALVERSION=\"${LOCALVER}\"" >> ./common/arch/arm64/configs/gki_defconfig
-
-sed -i 's|^echo "\$res"$|echo "'"${LOCALVER}"'"|' ./common/scripts/setlocalversion
 
 # HZ=300
 info "启用 HZ=300..."
@@ -156,8 +163,8 @@ sed -i '/CONFIG_PER_VMA_LOCK_STATS/d' ./common/arch/arm64/configs/gki_defconfig
 echo "# CONFIG_PER_VMA_LOCK_STATS is not set" >> ./common/arch/arm64/configs/gki_defconfig
 
 cat "$GITHUB_WORKSPACE/configs/features/perf_toggles.config" >> "$DCFG"
-# BORE 配置（BORE_ENABLE=true 才注入）
-if [[ "${BORE_ENABLE:-false}" == "true" ]]; then
+# BORE 配置（BORE_ENABLE=true 时注入，与 workflow 默认值对齐）
+if [[ "${BORE_ENABLE:-true}" == "true" ]]; then
   cat "$GITHUB_WORKSPACE/configs/features/bore.config" >> "$DCFG"
 fi
 
