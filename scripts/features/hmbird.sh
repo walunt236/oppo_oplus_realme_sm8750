@@ -91,21 +91,23 @@ done
 # 只优化 lib/、crypto/ 的设计，也是升级 Clang 版本的风险源。Polly 现仅由
 # build_kernel.sh 的 O3_SELECTIVE 在 lib/ 与 crypto/ 局部启用。
 
-# mm_slab / mm_kvmalloc：2026-11-27 的 #59 构建（移除这两个补丁）在真机上卡开机，
-# 回滚后正常。两者暂定为“vendor 树隐性依赖”，在定位清楚前保留（见 other_patch/mm/）。
-for p in mm_kvmalloc mm_slab; do
-  f_="$GITHUB_WORKSPACE/other_patch/mm/$p.patch"
-  if [ -f "$f_" ]; then
-    if patch -p1 --forward -f < "$f_" >/dev/null 2>&1; then
-      info "[HMBIRD] 已应用 $p（vendor 依赖，暂保留）"
-    else
-      warn "[HMBIRD] $p 未应用（可能已存在）"
-    fi
+# mm_kvmalloc / mm_slab：2026-11-27 的 #59 构建（移除这两个补丁）在真机上卡开机，
+# 回滚后正常。后续定位 #59 卡开机根因不在 mm_slab，而是当时同时关闭 UBSAN_TRAP 触发
+# include/linux/sched.h:1205 的 in_ubsan 字段，改变了 task_struct KMI 布局。
+# Phase 1B 单变量解绑：只停用 mm_slab（消除 SLAB_HWCACHE_ALIGN 对 anon_vma_chain /
+# vmap_area / anon_vma 等对象的 64B/128B 强制对齐膨胀，释放小对象 Slab 内存）；
+# mm_kvmalloc 保持原样不动以做严格单变量验证。mm_slab.patch 暂留 other_patch/mm/
+# （方便实机异常时秒回滚，待 Phase 1B 实机稳态后再彻底删除）。
+f_="$GITHUB_WORKSPACE/other_patch/mm/mm_kvmalloc.patch"
+if [ -f "$f_" ]; then
+  if patch -p1 --forward -f < "$f_" >/dev/null 2>&1; then
+    info "[HMBIRD] 已应用 mm_kvmalloc（vendor 依赖，保持不动）"
   else
-    warn "[HMBIRD] 缺少 $f_，跳过 $p"
+    warn "[HMBIRD] mm_kvmalloc 未应用（可能已存在）"
   fi
-done
-grep -q 'Embrace davem' mm/slab_common.c && info "[HMBIRD] mm_slab 校验通过" || warn "[HMBIRD] mm_slab 未生效"
+else
+  warn "[HMBIRD] 缺少 $f_，跳过 mm_kvmalloc"
+fi
 grep -q 'kmalloc_flags &= ~__GFP_DIRECT_RECLAIM' mm/util.c && info "[HMBIRD] mm_kvmalloc 校验通过" || warn "[HMBIRD] mm_kvmalloc 未生效"
 
 # ---- 原块结束 ----
